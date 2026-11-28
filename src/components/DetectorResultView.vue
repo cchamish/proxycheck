@@ -267,7 +267,7 @@
           target="_blank"
           rel="noopener noreferrer"
         >
-          Special:Block
+          {{ verificationLinks.isGlobalBlock ? 'Special:GlobalBlock' : 'Special:Block' }}
         </a>
         <a
           v-if="verificationLinks.rangeBlockUrl"
@@ -275,8 +275,19 @@
           target="_blank"
           rel="noopener noreferrer"
         >
-          {{ t('detector-link-special-block-range') }}
+          {{
+            verificationLinks.isGlobalBlock
+              ? t('detector-link-special-global-block-range')
+              : t('detector-link-special-block-range')
+          }}
         </a>
+        <cdx-select
+          v-if="showBlockWikiSelector"
+          v-model:selected="selectedBlockTarget"
+          :menu-items="blockWikiMenuItems"
+          :aria-label="t('detector-block-wiki-select-aria')"
+          class="overview-actions__wiki-select"
+        />
         <cdx-button type="button" size="small" @click="handleCopyWikitext">
           {{ wikitextCopied ? t('detector-copied-wikitext') : t('detector-copy-wikitext') }}
         </cdx-button>
@@ -349,14 +360,21 @@ import {
   CdxButton,
   CdxInfoChip,
   CdxMessage,
+  CdxSelect,
   CdxTable,
+  type MenuItemData,
   type TableColumn,
 } from '@wikimedia/codex';
 import {
+  buildBlockTargetUrl,
   canonicalizeIpAddress,
   formatCompactDuration,
   formatExactUtcTimestamp,
   formatOfflineDbTimestamp,
+  normaliseAuthorisedWikis,
+  resolveDefaultBlockTarget,
+  shouldShowBlockWikiSelector,
+  type AuthorisedWiki,
   type ChipStatus,
   type DetectionResponse,
   type ProviderRawResult,
@@ -385,6 +403,8 @@ const props = defineProps<{
   refreshWarningMessage: string;
   lastRefreshedAt: string | null;
   nowTimestampMs: number;
+  hasGlobalRight?: boolean;
+  authorisedWikis?: AuthorisedWiki[];
 }>();
 
 const emit = defineEmits<{
@@ -607,17 +627,35 @@ const showFreshRecheckPrompt = computed(() => {
   return (data.cacheMeta?.ageSeconds ?? 0) > FRESH_RECHECK_THRESHOLD_SECONDS;
 });
 
+const normalisedAuthorisedWikis = computed(() => normaliseAuthorisedWikis(props.authorisedWikis));
+
+const showBlockWikiSelector = computed(() =>
+  shouldShowBlockWikiSelector(props.hasGlobalRight, normalisedAuthorisedWikis.value)
+);
+
+const blockWikiMenuItems = computed<MenuItemData[]>(() => [
+  { value: 'global', label: 'global' },
+  ...normalisedAuthorisedWikis.value.map((item) => ({ value: item.wiki, label: item.wiki })),
+]);
+
+const selectedBlockTarget = ref<string>(
+  resolveDefaultBlockTarget(props.hasGlobalRight, normalisedAuthorisedWikis.value)
+);
+
+watch(
+  [() => props.hasGlobalRight, normalisedAuthorisedWikis],
+  ([hasGlobal, wikis]) => {
+    const validTargets = new Set<string>(wikis.map((item) => item.wiki));
+    if (hasGlobal) validTargets.add('global');
+    if (!validTargets.has(selectedBlockTarget.value)) {
+      selectedBlockTarget.value = resolveDefaultBlockTarget(hasGlobal, wikis);
+    }
+  }
+);
+
 const verificationLinks = computed(() => {
   const safeIp = canonicalizeIpAddress(props.detectionData.ip)?.split('%')[0];
   if (!safeIp) return null;
-
-  const encodeBlockUrl = (target: string) => {
-    const encoded = target
-      .split('/')
-      .map((segment) => encodeURIComponent(segment).replaceAll('%3A', ':'))
-      .join('/');
-    return `${META_WIKI_BASE}/wiki/Special:Block/${encoded}?wpHardBlock=1`;
-  };
 
   const pathSafeIp = encodeURIComponent(safeIp).replaceAll('%3A', ':');
   const querySafeIp = encodeURIComponent(safeIp);
@@ -626,12 +664,19 @@ const verificationLinks = computed(() => {
     ? `${parsedRange.addr}/${parsedRange.prefix}`
     : null;
 
+  const activeTarget = showBlockWikiSelector.value
+    ? selectedBlockTarget.value
+    : resolveDefaultBlockTarget(props.hasGlobalRight, normalisedAuthorisedWikis.value);
+  const singleBlock = buildBlockTargetUrl(safeIp, activeTarget, normalisedAuthorisedWikis.value);
+  const rangeBlock = rangeCidr ? buildBlockTargetUrl(rangeCidr, activeTarget, normalisedAuthorisedWikis.value) : null;
+
   return {
     globalContributionsUrl: `${META_WIKI_BASE}/wiki/Special:GlobalContributions/${pathSafeIp}`,
     rangeblockFinderUrl: `/?ip=${querySafeIp}&tab=rb`,
     whoisGatewayUrl: `https://whois.toolforge.org/gateway.py?lookup=true&ip=${querySafeIp}`,
-    singleIpBlockUrl: encodeBlockUrl(safeIp),
-    rangeBlockUrl: rangeCidr ? encodeBlockUrl(rangeCidr) : null,
+    singleIpBlockUrl: singleBlock.url,
+    rangeBlockUrl: rangeBlock?.url ?? null,
+    isGlobalBlock: singleBlock.isGlobal,
   };
 });
 

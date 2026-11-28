@@ -319,6 +319,10 @@ code {
   border-top: 1px solid var(--border-color-muted);
 }
 
+.overview-actions__wiki-select {
+  min-width: 8rem;
+}
+
 .ip-text {
   font-size: var(--font-size-medium);
   font-weight: var(--font-weight-bold);
@@ -351,7 +355,20 @@ code {
 .dashboard {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-100);
+  gap: var(--spacing-125);
+}
+
+.dashboard__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-75);
+}
+
+.dashboard__subtitle {
+  margin: 0;
+  font-size: var(--font-size-small);
 }
 
 .dashboard__toolbar {
@@ -366,6 +383,16 @@ code {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-50);
+}
+
+.dashboard td {
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+
+.dashboard th {
+  font-size: var(--font-size-x-small);
+  color: var(--color-subtle);
 }
 
 .kpi-grid {
@@ -395,19 +422,8 @@ code {
   font-size: var(--font-size-xx-large);
 }
 
-.provider-dashboard-dialog,
 .about-note-dialog {
   max-width: min(70rem, calc(100vw - 2rem));
-}
-
-.provider-dashboard-dialog td {
-  font-size: var(--font-size-small);
-  line-height: var(--line-height-small);
-}
-
-.provider-dashboard-dialog th {
-  font-size: var(--font-size-x-small);
-  color: var(--color-subtle);
 }
 
 .table-cell-inline {

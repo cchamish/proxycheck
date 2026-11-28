@@ -130,7 +130,40 @@ def apply_detect_cors_headers(request, response, methods: str = "GET, OPTIONS"):
     return response
 
 
-async def resolve_wikimedia_access(
+def _empty_wikimedia_scope() -> Dict[str, Any]:
+    return {
+        "hasGlobalRight": False,
+        "homeWiki": None,
+        "authorisedWikis": [],
+    }
+
+
+def _collect_authorised_wikis(
+    enriched_projects: List[Any],
+    home_wiki: Optional[str],
+) -> List[Dict[str, str]]:
+    matched: List[Dict[str, str]] = []
+    seen_wikis: Set[str] = set()
+    for project in enriched_projects:
+        if not isinstance(project, dict):
+            continue
+        rights = project.get("rights")
+        normalised_rights = {str(right).strip().lower() for right in (rights or []) if right}
+        if not (normalised_rights & REQUIRED_WIKIMEDIA_RIGHTS_SET):
+            continue
+        wiki_name = str(project.get("wiki") or "").strip().lower()
+        domain = extract_wikimedia_domain_from_project(project)
+        if not wiki_name or not domain or wiki_name in seen_wikis:
+            continue
+        seen_wikis.add(wiki_name)
+        matched.append({"wiki": wiki_name, "domain": domain})
+
+    if home_wiki:
+        matched.sort(key=lambda item: 0 if item["wiki"] == home_wiki else 1)
+    return matched
+
+
+async def _resolve_wikimedia_access_internal(
     client: httpx.AsyncClient,
     username: str,
     local_groups: List[str],
@@ -139,11 +172,8 @@ async def resolve_wikimedia_access(
     wiki_domain: str = "meta.wikimedia.org",
     local_rights_verified: bool = True,
     skip_meta_if_local_granted: bool = False,
-) -> Tuple[bool, str, List[str], List[str]]:
-    """
-    Resolves Wikimedia temporary-account IP reveal access from local rights,
-    global rights, cross-wiki merged project rights, and the explicit username allowlist.
-    """
+    collect_scope: bool = False,
+) -> Tuple[bool, str, List[str], List[str], Dict[str, Any]]:
     base_info: Dict[str, Any] = {
         "username": username,
         "local_groups": local_groups,
@@ -152,12 +182,16 @@ async def resolve_wikimedia_access(
         "global_rights": [],
         "merged_projects": [],
     }
-    if username.strip().startswith("~") or is_allowlisted_wiki_user(username):
-        return evaluate_wikimedia_rights(base_info)
+    if username.strip().startswith("~"):
+        return (*evaluate_wikimedia_rights(base_info), _empty_wikimedia_scope())
+
+    if not collect_scope and is_allowlisted_wiki_user(username):
+        return (*evaluate_wikimedia_rights(base_info), _empty_wikimedia_scope())
 
     local_eval = evaluate_wikimedia_rights(base_info)
-    if skip_meta_if_local_granted and local_eval[0]:
-        return local_eval
+    if not collect_scope and skip_meta_if_local_granted and local_eval[0]:
+        return (*local_eval, _empty_wikimedia_scope())
+
     try:
         meta_rights = await oauth.fetch_user_rights_from_meta(
             client,
@@ -172,24 +206,35 @@ async def resolve_wikimedia_access(
                 wiki_domain,
                 exc,
             )
-            return local_eval
+            return (*local_eval, _empty_wikimedia_scope())
         raise
+
+    raw_home = meta_rights.get("home")
+    home_wiki = raw_home.strip().lower() if isinstance(raw_home, str) and raw_home.strip() else None
+    global_rights = meta_rights.get("global_rights", [])
+    normalised_global_rights = {str(right).strip().lower() for right in (global_rights or []) if right}
+    has_global_right = bool(normalised_global_rights & REQUIRED_WIKIMEDIA_RIGHTS_SET)
 
     combined_info = {
         "username": username,
         "local_groups": local_groups,
         "local_rights": local_rights or [],
         "global_groups": meta_rights.get("global_groups", []),
-        "global_rights": meta_rights.get("global_rights", []),
+        "global_rights": global_rights,
         "merged_projects": meta_rights.get("merged_projects", []),
     }
     eval_result = evaluate_wikimedia_rights(combined_info)
-    if eval_result[0]:
-        return eval_result
+    if not collect_scope and eval_result[0]:
+        return (*eval_result, _empty_wikimedia_scope())
 
     merged_projects = meta_rights.get("merged_projects", [])
     if not isinstance(merged_projects, list) or not merged_projects:
-        return eval_result
+        scope = {
+            "hasGlobalRight": has_global_right,
+            "homeWiki": home_wiki,
+            "authorisedWikis": [],
+        }
+        return (*eval_result, scope)
 
     seen_domains: Set[str] = set()
     validated_current = normalize_and_validate_wikimedia_domain(wiki_domain)
@@ -197,7 +242,7 @@ async def resolve_wikimedia_access(
         seen_domains.add(validated_current)
 
     enriched = [dict(project) if isinstance(project, dict) else project for project in merged_projects]
-    candidates: List[Tuple[int, int, int, str]] = []
+    candidates: List[Tuple[int, int, int, int, str]] = []
     for idx, project in enumerate(enriched):
         if not isinstance(project, dict):
             continue
@@ -207,9 +252,15 @@ async def resolve_wikimedia_access(
         if not isinstance(project_groups, list) or not any(g for g in project_groups if g):
             continue
         domain = extract_wikimedia_domain_from_project(project)
-        if not domain or domain in seen_domains:
+        if not domain:
+            continue
+        if domain == validated_current and local_rights_verified:
+            enriched[idx]["rights"] = list(local_rights or [])
+            continue
+        if domain in seen_domains:
             continue
         seen_domains.add(domain)
+        wiki_name = str(project.get("wiki") or "").strip().lower()
         normalised_groups = {str(group).strip().lower() for group in project_groups if group}
         raw_edit_count = project.get("editcount", 0)
         if isinstance(raw_edit_count, bool):
@@ -219,30 +270,88 @@ async def resolve_wikimedia_access(
                 edit_count = max(int(raw_edit_count), 0)
             except TypeError, ValueError:
                 edit_count = 0
-        candidates.append((0 if "sysop" in normalised_groups else 1, -edit_count, idx, domain))
+        is_home_rank = 0 if (home_wiki and wiki_name == home_wiki) else 1
+        is_sysop_rank = 0 if "sysop" in normalised_groups else 1
+        candidates.append((is_home_rank, is_sysop_rank, -edit_count, idx, domain))
 
-    if not candidates:
-        return evaluate_wikimedia_rights({**combined_info, "merged_projects": enriched})
+    if candidates:
+        candidates.sort()
+        candidates = candidates[:_MAX_MERGED_PROJECT_RIGHTS_LOOKUPS]
+        for start in range(0, len(candidates), _MERGED_PROJECT_RIGHTS_BATCH_SIZE):
+            batch = candidates[start : start + _MERGED_PROJECT_RIGHTS_BATCH_SIZE]
+            results = await asyncio.gather(
+                *(oauth.fetch_project_user_rights(client, username, domain) for _, _, _, _, domain in batch),
+                return_exceptions=True,
+            )
+            found_required = False
+            for (_, _, _, idx, _domain), result in zip(batch, results, strict=True):
+                rights = result if isinstance(result, list) else []
+                enriched[idx]["rights"] = rights
+                normalised = {str(right).strip().lower() for right in rights if right}
+                if normalised & REQUIRED_WIKIMEDIA_RIGHTS_SET:
+                    found_required = True
+            if found_required and not collect_scope:
+                break
 
-    candidates.sort()
-    candidates = candidates[:_MAX_MERGED_PROJECT_RIGHTS_LOOKUPS]
-    for start in range(0, len(candidates), _MERGED_PROJECT_RIGHTS_BATCH_SIZE):
-        batch = candidates[start : start + _MERGED_PROJECT_RIGHTS_BATCH_SIZE]
-        results = await asyncio.gather(
-            *(oauth.fetch_project_user_rights(client, username, domain) for _, _, _, domain in batch),
-            return_exceptions=True,
-        )
-        found_required = False
-        for (_, _, idx, _domain), result in zip(batch, results, strict=True):
-            rights = result if isinstance(result, list) else []
-            enriched[idx]["rights"] = rights
-            normalised = {str(right).strip().lower() for right in rights if right}
-            if normalised & REQUIRED_WIKIMEDIA_RIGHTS_SET:
-                found_required = True
-        if found_required:
-            break
+    final_eval = evaluate_wikimedia_rights({**combined_info, "merged_projects": enriched})
+    scope = {
+        "hasGlobalRight": has_global_right,
+        "homeWiki": home_wiki,
+        "authorisedWikis": _collect_authorised_wikis(enriched, home_wiki) if collect_scope else [],
+    }
+    return (*final_eval, scope)
 
-    return evaluate_wikimedia_rights({**combined_info, "merged_projects": enriched})
+
+async def resolve_wikimedia_access(
+    client: httpx.AsyncClient,
+    username: str,
+    local_groups: List[str],
+    local_rights: Optional[List[str]] = None,
+    *,
+    wiki_domain: str = "meta.wikimedia.org",
+    local_rights_verified: bool = True,
+    skip_meta_if_local_granted: bool = False,
+) -> Tuple[bool, str, List[str], List[str]]:
+    """
+    Resolves Wikimedia temporary-account IP reveal access from local rights,
+    global rights, cross-wiki merged project rights, and the explicit username allowlist.
+    """
+    has_access, role_label, norm_local, norm_global, _ = await _resolve_wikimedia_access_internal(
+        client,
+        username,
+        local_groups,
+        local_rights,
+        wiki_domain=wiki_domain,
+        local_rights_verified=local_rights_verified,
+        skip_meta_if_local_granted=skip_meta_if_local_granted,
+        collect_scope=False,
+    )
+    return has_access, role_label, norm_local, norm_global
+
+
+async def resolve_wikimedia_access_with_scope(
+    client: httpx.AsyncClient,
+    username: str,
+    local_groups: List[str],
+    local_rights: Optional[List[str]] = None,
+    *,
+    wiki_domain: str = "meta.wikimedia.org",
+    local_rights_verified: bool = True,
+) -> Tuple[bool, str, List[str], List[str], Dict[str, Any]]:
+    """
+    Resolves Wikimedia access alongside full global-right and cross-wiki authorised-project scope
+    for web OAuth sessions without stopping early on the first match.
+    """
+    return await _resolve_wikimedia_access_internal(
+        client,
+        username,
+        local_groups,
+        local_rights,
+        wiki_domain=wiki_domain,
+        local_rights_verified=local_rights_verified,
+        skip_meta_if_local_granted=False,
+        collect_scope=True,
+    )
 
 
 def _safe_save_session(request, *, context: str) -> bool:
@@ -463,6 +572,9 @@ TEST_ROLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "hasAccess": False,
         "localGroups": ["autoreview"],
         "globalGroups": [],
+        "hasGlobalRight": False,
+        "homeWiki": None,
+        "authorisedWikis": [],
     },
     "steward": {
         "isLoggedIn": True,
@@ -471,6 +583,9 @@ TEST_ROLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "hasAccess": True,
         "localGroups": [],
         "globalGroups": ["steward"],
+        "hasGlobalRight": True,
+        "homeWiki": "metawiki",
+        "authorisedWikis": [],
     },
     "global-rollbacker": {
         "isLoggedIn": True,
@@ -479,6 +594,9 @@ TEST_ROLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "hasAccess": True,
         "localGroups": [],
         "globalGroups": ["global-rollbacker"],
+        "hasGlobalRight": True,
+        "homeWiki": "metawiki",
+        "authorisedWikis": [],
     },
     "sysop": {
         "isLoggedIn": True,
@@ -487,5 +605,8 @@ TEST_ROLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "hasAccess": True,
         "localGroups": ["sysop"],
         "globalGroups": [],
+        "hasGlobalRight": False,
+        "homeWiki": "enwiki",
+        "authorisedWikis": [{"wiki": "enwiki", "domain": "en.wikipedia.org"}],
     },
 }

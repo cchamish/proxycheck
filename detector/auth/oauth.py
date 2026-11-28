@@ -398,7 +398,10 @@ async def fetch_user_rights_from_meta(
     if not isinstance(global_groups, list):
         global_groups = gui.get("globalgroups")
     merged = gui.get("merged")
+    raw_home = gui.get("home")
+    home_wiki = raw_home.strip().lower() if isinstance(raw_home, str) and raw_home.strip() else None
     return {
+        "home": home_wiki,
         "global_groups": global_groups if isinstance(global_groups, list) else [],
         "global_rights": _normalise_str_list(gui.get("rights"), lowercase=True),
         "merged_projects": merged if isinstance(merged, list) else [],

@@ -7,7 +7,7 @@ export const REQUIRED_USER_RIGHTS = [
 
 export type ProviderName = string;
 export type ChipStatus = 'notice' | 'warning' | 'error' | 'success';
-export type AppTab = 'detector' | 'rb' | 'status';
+export type AppTab = 'detector' | 'rb' | 'status' | 'settings';
 export type PtrCategory =
   | 'dynamic_residential'
   | 'hosting_or_gateway'

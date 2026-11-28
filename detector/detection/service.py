@@ -24,12 +24,12 @@ from ..cache.redis_backend import (
     is_refresh_on_cooldown,
     release_ip_updating_lock,
     safe_redis_set_many,
-    set_cached_ip_snapshot,
     set_refresh_cooldown,
     set_swr_backoff,
 )
 from ..core import http_client
 from ..core.context import provider_upstream_events, rdns_context_state
+from ..core.credentials import private_provider_keys
 from ..core.ip_utils import (
     classify_non_public_ip,
     normalize_query_mode,
@@ -37,7 +37,7 @@ from ..core.ip_utils import (
 from ..offline import cidr_attribution
 from ..providers import dns as dns_providers
 from ..providers.common import (
-    PROVIDER_SPECS,
+    enabled_provider_specs,
     is_unconfigured_provider_row,
 )
 from ..providers.dns import reverse_ipv4_octets
@@ -71,6 +71,7 @@ from .pipeline import (
     _stamp_offline_signatures,
     _try_read_l1_snapshot,
     _try_read_snapshot_with_layer,
+    set_cached_ip_snapshot,
 )
 
 logger = logging.getLogger("detector.views")
@@ -108,7 +109,7 @@ async def _execute_detection_with_cache(
     cooldown_entries = await _fetch_provider_cooldowns(active_redis, missed_cooldown_keys)
     candidate_specs = [
         spec
-        for spec in PROVIDER_SPECS
+        for spec in enabled_provider_specs()
         if spec.key not in cached_providers
         and spec.key not in deferred_provider_keys
         and spec.key not in cooldown_entries
@@ -317,6 +318,13 @@ async def _execute_l1_l2_or_upstream(
             query_mode=target_mode,
         )
 
+    if private_provider_keys():
+        return await _execute_detection_with_cache(
+            target_ip,
+            initial_cache=(cached_providers, cached_ptr),
+            query_mode=target_mode,
+        )
+
     use_initial_cache = True
     lock_token = await acquire_ip_updating_lock(target_ip)
     if lock_token is None and await is_ip_updating_locked(target_ip):
@@ -360,6 +368,17 @@ async def detect_single_canonical_ip(
         if not skip_rangeblock:
             payload["rangeblock"] = rangeblock_service.build_empty_rangeblock_summary(ip)
         return payload
+
+    if private_provider_keys():
+        return await _detect_private_canonical_ip(
+            ip,
+            auth_mode,
+            start_time,
+            compact=compact,
+            query_mode=normalized_mode,
+            wiki=wiki,
+            skip_rangeblock=skip_rangeblock,
+        )
 
     current_loop = asyncio.get_running_loop()
     inflight_key = (ip, normalized_mode)
@@ -677,6 +696,28 @@ async def refresh_single_canonical_ip(
             await release_ip_updating_lock(ip, lock_token)
 
 
+async def _detect_private_canonical_ip(
+    ip: str,
+    auth_mode: str,
+    start_time: float,
+    *,
+    compact: bool,
+    query_mode: str,
+    wiki: Optional[str],
+    skip_rangeblock: bool,
+) -> Dict[str, Any]:
+    """Personal-credential detection: no singleflight sharing and no shared snapshot reads or writes."""
+    rb_task = (
+        None if skip_rangeblock else asyncio.create_task(rangeblock_service.query_rangeblocks_for_ip(ip, wiki=wiki))
+    )
+    base_payload = await _execute_l1_l2_or_upstream(ip, query_mode, skip_prefetched_snapshots=True)
+    rb_summary = await rb_task if rb_task is not None else None
+    response_payload = strip_raw_json_from_payload(base_payload) if compact else dict(base_payload)
+    if rb_summary is not None:
+        response_payload["rangeblock"] = rb_summary
+    return attach_request_diagnostics(response_payload, start_time)
+
+
 async def detect_canonical_ip_batch(
     unique_canonical_ips: List[str],
     *,
@@ -692,9 +733,10 @@ async def detect_canonical_ip_batch(
     """
     normalized_mode = normalize_query_mode(query_mode, default="light")
     public_ips = [ip for ip in unique_canonical_ips if classify_non_public_ip(ip) is None]
+    uses_private_keys = bool(private_provider_keys())
 
     async def _prefetch_l1() -> Dict[str, Dict[str, Any]]:
-        if not public_ips:
+        if not public_ips or uses_private_keys:
             return {}
         full_hits = await get_cached_ip_snapshots_bulk(public_ips, mode="full")
         if normalized_mode != "light":
@@ -715,7 +757,7 @@ async def detect_canonical_ip_batch(
         )
     l1_miss_ips = [ip for ip in public_ips if ip not in l1_hits]
     l2_hits: Dict[str, Dict[str, Any]] = {}
-    if l1_miss_ips:
+    if l1_miss_ips and not uses_private_keys:
         try:
             l2_hits = await l2_cache.aget_ip_snapshots_bulk(l1_miss_ips, mode=normalized_mode)
         except AssertionError as exc:

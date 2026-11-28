@@ -12,12 +12,13 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict
 from urllib.parse import urlencode
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt
 
-from .auth import oauth
+from .auth import oauth, personal_vault
 from .auth.oauth import (
     CentralAuthVerificationError,
     InvalidCentralAuthTokenError,
@@ -48,7 +49,7 @@ from .cache.quota_telemetry import (
     RefreshRateLimitResult,
     check_and_consume_endpoint_rate_limit,
 )
-from .core import http_client
+from .core import credentials, http_client
 from .core.ip_utils import MAX_BATCH_IPS, canonicalize_ip, parse_batch_ip_list, parse_compact_flag
 from .core.sanitization import sanitize_error_message, sanitize_payload
 from .detection.arbitration import (
@@ -148,6 +149,19 @@ def _cors_endpoint(expected_method: str) -> Callable[[Callable[..., Awaitable[Ht
         return wrapped
 
     return decorator
+
+
+async def _load_personal_credentials(request, username: str):
+    """Loads the caller's personal provider keys for this request (None when they have none saved)."""
+    if not username:
+        return None
+    return await sync_to_async(personal_vault.load_personal_context)(username, personal_vault.read_cookie_dek(request))
+
+
+async def _stream_with_personal_credentials(stream_iter, personal_ctx):
+    with credentials.personal_credentials(personal_ctx):
+        async for chunk in stream_iter:
+            yield chunk
 
 
 def _build_rate_limit_response(rl_res: RefreshRateLimitResult, message: str) -> JsonResponse:
@@ -382,15 +396,17 @@ async def detect_ip(request):
     if ip_error is not None or ip is None:
         return ip_error
 
-    payload = await detect_single_canonical_ip(
-        ip,
-        auth_mode,
-        start_time,
-        compact=is_compact_request(request),
-        query_mode=resolve_query_mode(request),
-        wiki=rangeblock_service.normalize_wiki_dbname(request.GET.get("wiki")),
-        skip_rangeblock=_is_skip_rangeblock_request(request),
-    )
+    personal_ctx = await _load_personal_credentials(request, username)
+    with credentials.personal_credentials(personal_ctx):
+        payload = await detect_single_canonical_ip(
+            ip,
+            auth_mode,
+            start_time,
+            compact=is_compact_request(request),
+            query_mode=resolve_query_mode(request),
+            wiki=rangeblock_service.normalize_wiki_dbname(request.GET.get("wiki")),
+            skip_rangeblock=_is_skip_rangeblock_request(request),
+        )
     response = JsonResponse(payload)
     response["Cache-Control"] = "private, no-cache"
     return response
@@ -414,13 +430,17 @@ async def detect_ip_stream(request):
     if ip_error is not None or ip is None:
         return ip_error
 
-    stream_iter = stream_single_canonical_ip_sse(
-        ip,
-        auth_mode,
-        start_time,
-        compact=is_compact_request(request),
-        query_mode=resolve_query_mode(request),
-        wiki=rangeblock_service.normalize_wiki_dbname(request.GET.get("wiki")),
+    personal_ctx = await _load_personal_credentials(request, username)
+    stream_iter = _stream_with_personal_credentials(
+        stream_single_canonical_ip_sse(
+            ip,
+            auth_mode,
+            start_time,
+            compact=is_compact_request(request),
+            query_mode=resolve_query_mode(request),
+            wiki=rangeblock_service.normalize_wiki_dbname(request.GET.get("wiki")),
+        ),
+        personal_ctx,
     )
     response = StreamingHttpResponse(stream_iter, content_type="text/event-stream; charset=utf-8")
     response["Cache-Control"] = "private, no-cache"
@@ -535,16 +555,18 @@ async def refresh_ip_detection(request):
 
     username, admin_flag = await _resolve_authenticated_identity(request, auth_mode)
     wiki = rangeblock_service.normalize_wiki_dbname(body.get("wiki") or request.GET.get("wiki"))
-    payload, status_code, extra_headers = await refresh_single_canonical_ip(
-        ip,
-        auth_mode,
-        start_time,
-        username=username,
-        is_admin=admin_flag,
-        compact=is_compact_request(request, body),
-        query_mode=resolve_query_mode(request, body, default="full"),
-        wiki=wiki,
-    )
+    personal_ctx = await _load_personal_credentials(request, username)
+    with credentials.personal_credentials(personal_ctx):
+        payload, status_code, extra_headers = await refresh_single_canonical_ip(
+            ip,
+            auth_mode,
+            start_time,
+            username=username,
+            is_admin=admin_flag,
+            compact=is_compact_request(request, body),
+            query_mode=resolve_query_mode(request, body, default="full"),
+            wiki=wiki,
+        )
     response = JsonResponse(payload, status=status_code)
     response["Cache-Control"] = "private, no-cache"
     for hdr_name, hdr_val in extra_headers.items():
@@ -574,14 +596,16 @@ async def detect_ip_batch(request):
 
     query_mode = resolve_query_mode(request, body, default="light")
     wiki = rangeblock_service.normalize_wiki_dbname(body.get("wiki") or request.GET.get("wiki"))
-    results_by_ip = await detect_canonical_ip_batch(
-        unique_canonical_ips,
-        auth_mode=auth_mode,
-        compact=is_compact_request(request, body),
-        query_mode=query_mode,
-        wiki=wiki,
-        skip_rangeblock=_is_skip_rangeblock_request(request, body),
-    )
+    personal_ctx = await _load_personal_credentials(request, username)
+    with credentials.personal_credentials(personal_ctx):
+        results_by_ip = await detect_canonical_ip_batch(
+            unique_canonical_ips,
+            auth_mode=auth_mode,
+            compact=is_compact_request(request, body),
+            query_mode=query_mode,
+            wiki=wiki,
+            skip_rangeblock=_is_skip_rangeblock_request(request, body),
+        )
 
     response = JsonResponse(
         attach_request_diagnostics(
@@ -817,6 +841,7 @@ async def oauth_logout(request):
         domain=getattr(settings, "SESSION_COOKIE_DOMAIN", None),
         samesite=settings.SESSION_COOKIE_SAMESITE,
     )
+    personal_vault.clear_dek_cookie(response)
     return response
 
 

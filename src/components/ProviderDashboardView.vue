@@ -269,7 +269,7 @@ interface ProviderDashboardRow {
   usesHttp: boolean;
   configured: boolean;
   status: string;
-  statusKey: 'healthy' | 'quota_guarded' | 'cooldown' | 'no_api_key' | 'db_missing';
+  statusKey: 'healthy' | 'quota_guarded' | 'cooldown' | 'no_api_key' | 'db_missing' | 'disabled';
   cooldownTtlSeconds: number;
   cooldownReason?: string | null;
   minuteUsed: number;
@@ -410,7 +410,7 @@ function getQuotaChipStatus(used: number, limit: number): ChipStatus | null {
 
 function getProviderChipStatus(row: ProviderDashboardRow): ChipStatus {
   if (row.statusKey === 'healthy') return 'success';
-  if (row.statusKey === 'no_api_key' || row.statusKey === 'db_missing') return 'notice';
+  if (row.statusKey === 'no_api_key' || row.statusKey === 'db_missing' || row.statusKey === 'disabled') return 'notice';
   return 'warning';
 }
 

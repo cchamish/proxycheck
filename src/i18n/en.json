@@ -1,6 +1,7 @@
 {
   "app-title": "Proxycheck",
   "header-status": "Status",
+  "header-settings": "Settings",
   "header-logout": "Log out",
   "header-language-aria": "Change language",
   "header-theme-to-light": "Switch to light mode",

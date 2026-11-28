@@ -3,11 +3,11 @@
 import configparser
 import math
 import os
+import secrets
 import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
-from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 from detector.provider_registry import (
@@ -99,6 +99,7 @@ _IS_TEST_RUN = "test" in sys.argv or "pytest" in sys.modules
 _IS_SETUP_CHECK = "check_setup" in sys.argv[1:]
 _IS_MIGRATION_CHECK = "makemigrations" in sys.argv[1:]
 
+BOOTSTRAP_SECRET_KEY_MISSING = False
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
 if not SECRET_KEY:
     if (
@@ -108,8 +109,11 @@ if not SECRET_KEY:
         and not _IS_MIGRATION_CHECK
         and "collectstatic" not in sys.argv
     ):
-        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set in production.")
-    SECRET_KEY = "django-insecure-dev-key"  # noqa: S105
+        # Serve the setup page instead of crashing; an ephemeral random key keeps sessions unforgeable.
+        BOOTSTRAP_SECRET_KEY_MISSING = True
+        SECRET_KEY = secrets.token_urlsafe(50)
+    else:
+        SECRET_KEY = "django-insecure-dev-key"  # noqa: S105
 
 # Convert leading *. wildcards to Django dot syntax.
 ALLOWED_HOSTS = [
@@ -133,6 +137,9 @@ MIDDLEWARE = [
     "detector.middleware.AsyncWhiteNoiseMiddleware",
     "detector.middleware.ResilientSessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "detector.middleware.SafeErrorMiddleware",
+    "detector.middleware.BootstrapGateMiddleware",
+    "detector.middleware.RuntimeConfigMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -483,6 +490,8 @@ REFRESH_USER_RPM_LIMIT = _parse_int_env("REFRESH_USER_RPM_LIMIT", 6, min_value=0
 REFRESH_USER_RPH_LIMIT = _parse_int_env("REFRESH_USER_RPH_LIMIT", 60, min_value=0)
 REFRESH_GLOBAL_RPM_LIMIT = _parse_int_env("REFRESH_GLOBAL_RPM_LIMIT", 30, min_value=0)
 ALLOWED_WIKI_USERS = os.environ.get("ALLOWED_WIKI_USERS", "")
+CONFIG_ENCRYPTION_KEY = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip()
+SETUP_GATE_ENABLED = not _IS_TEST_RUN and not (DEBUG and ENABLE_TEST_AUTH)
 
 PROVIDER_STATIC_CACHE_TTL_SECONDS = _parse_int_env("PROVIDER_STATIC_CACHE_TTL_SECONDS", 86400)
 PROVIDER_DYNAMIC_CACHE_TTL_SECONDS = _parse_int_env("PROVIDER_DYNAMIC_CACHE_TTL_SECONDS", 7200)

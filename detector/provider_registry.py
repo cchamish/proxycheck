@@ -86,6 +86,10 @@ class ProviderMetadata:
     def daily_setting(self) -> str:
         return f"{self.key.upper()}_DAILY_LIMIT"
 
+    @property
+    def enabled_setting(self) -> str:
+        return f"{self.key.upper()}_ENABLED"
+
 
 PROVIDER_REGISTRY: Tuple[ProviderMetadata, ...] = (
     ProviderMetadata(

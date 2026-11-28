@@ -23,9 +23,10 @@ from ..cache.redis_backend import (
 )
 from ..core import http_client
 from ..core.context import provider_upstream_events, rdns_context_state
+from ..core.credentials import private_provider_keys
 from ..core.ip_utils import classify_non_public_ip, normalize_query_mode
 from ..providers import dns as dns_providers
-from ..providers.common import PROVIDER_SPECS, ProviderSpec
+from ..providers.common import ProviderSpec, enabled_provider_specs
 from ..providers.dns import reverse_ipv4_octets
 from ..rangeblock import service as rangeblock_service
 from .arbitration import (
@@ -130,7 +131,7 @@ async def _run_immediate_offline_providers(
     spec_by_key = _get_spec_by_key()
     offline_keys = [
         spec.key
-        for spec in PROVIDER_SPECS
+        for spec in enabled_provider_specs()
         if spec.key in OFFLINE_PROVIDER_KEYS
         and spec.key not in cached_providers
         and spec.key not in deferred_provider_keys
@@ -231,7 +232,7 @@ async def stream_single_canonical_ip_sse(
         cached_providers.keys()
     )
     lock_token: Optional[str] = None
-    if not all_cached and normalised_mode != "light":
+    if not all_cached and normalised_mode != "light" and not private_provider_keys():
         lock_token = await acquire_ip_updating_lock(ip)
         if lock_token is None and await is_ip_updating_locked(ip):
             polled = await _poll_for_concurrent_snapshot(ip, normalised_mode)
@@ -266,7 +267,7 @@ async def stream_single_canonical_ip_sse(
 
         candidate_specs = [
             spec
-            for spec in PROVIDER_SPECS
+            for spec in enabled_provider_specs()
             if spec.key not in cached_providers
             and spec.key not in deferred_provider_keys
             and spec.key not in cooldown_entries
@@ -342,7 +343,7 @@ async def stream_single_canonical_ip_sse(
         initial_payload = strip_raw_json_from_payload(initial_payload) if compact else initial_payload
         initial_payload["rangeblock"] = rb_summary
         initial_payload["pendingProviders"] = pending_labels
-        initial_payload["providerOrder"] = [spec.label for spec in PROVIDER_SPECS]
+        initial_payload["providerOrder"] = [spec.label for spec in enabled_provider_specs()]
         yield _format_sse_event("snapshot", attach_request_diagnostics(initial_payload, start_time))
 
         needs_http = any(spec.uses_http_client and spec.key in cache_expected_keys for spec in specs_to_execute)

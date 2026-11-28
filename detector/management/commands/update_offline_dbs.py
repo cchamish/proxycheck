@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from django.core.management.base import BaseCommand
 
+from detector.core.runtime_config import refresh_runtime_settings
 from detector.offline.updaters import OfflineDbUpdater
 
 
@@ -48,4 +49,5 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options) -> None:
+        refresh_runtime_settings(force=True)
         OfflineDbUpdater(stdout=self.stdout, stderr=self.stderr, style=self.style).run(**options)

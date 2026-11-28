@@ -183,8 +183,9 @@ def is_provider_configured(provider_key: str) -> bool:
     setting_name = PROVIDER_CREDENTIAL_SETTINGS.get(provider_key)
     if not setting_name:
         return True
-    raw_value = os.environ.get(setting_name) or getattr(settings, setting_name, "")
-    return isinstance(raw_value, str) and bool(raw_value.strip())
+    from ..core.credentials import is_credential_configured
+
+    return is_credential_configured(setting_name)
 
 
 def get_provider_quota_limits(provider_key: str) -> Tuple[int, int]:
@@ -206,6 +207,12 @@ def get_provider_quota_limits(provider_key: str) -> Tuple[int, int]:
             return setting_val
         if dict_overridden and dict_val is not None:
             return dict_val
+        from ..core.runtime_config import get_saved_override
+
+        is_saved, saved_val = get_saved_override(setting_name)
+        if is_saved:
+            parsed_saved = _parse_non_negative_int(saved_val)
+            return parsed_saved if parsed_saved is not None else fallback
         if setting_name in os.environ:
             env_val = _parse_non_negative_int(os.environ.get(setting_name))
             if env_val is not None:

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
+from ..core import credentials
+from ..core.runtime_config import is_source_enabled
 from ..core.sanitization import sanitize_payload
 from ..provider_registry import PROVIDER_REGISTRY, ProviderMetadata
 
@@ -246,6 +248,24 @@ def build_deferred_provider_row(provider_name: str) -> Dict[str, Any]:
     }
 
 
+def build_credential_error_row(provider_name: str, status_code: int, message: str) -> Dict[str, Any]:
+    """Row for a provider whose saved browser credential cannot be used; never cached and never falls back."""
+    label = "Personal Key Unavailable" if status_code == credentials.PERSONAL_LOCKED_STATUS else "Saved Key Invalid"
+    return {
+        "provider": provider_name,
+        "status": f"{status_code} {label}",
+        "statusCode": status_code,
+        "asn": "-",
+        "isp": "-",
+        "organisation": "-",
+        "location": "-",
+        "usageType": "-",
+        "securityFlags": [{"label": label, "isHighRisk": False}],
+        "isCredentialError": True,
+        "rawJson": {"status": "error", "message": message},
+    }
+
+
 @dataclass(frozen=True)
 class ProviderSpec:
     """Declarative execution specification resolving provider query callables dynamically at dispatch time."""
@@ -259,6 +279,9 @@ class ProviderSpec:
     passes_client: bool = True
 
     async def invoke(self, client: Optional[httpx.AsyncClient], ip: str) -> Dict[str, Any]:
+        blocked = credentials.credential_block_reason(self.key)
+        if blocked is not None:
+            return build_credential_error_row(self.label, blocked[0], blocked[1])
         module = importlib.import_module(self.target_module_name)
         query_fn = getattr(module, self.func_name)
         if self.passes_client:
@@ -286,3 +309,7 @@ PROVIDER_SPECS: Tuple[ProviderSpec, ...] = tuple(
     )
     for meta in PROVIDER_REGISTRY
 )
+
+
+def enabled_provider_specs() -> Tuple[ProviderSpec, ...]:
+    return tuple(spec for spec in PROVIDER_SPECS if is_source_enabled(spec.key))

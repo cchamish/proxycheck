@@ -2,16 +2,15 @@
 
 import asyncio
 import logging
-import os
 import re
 import time
 from typing import Any, Dict, Optional, Tuple, Union
 
 import httpx
-from django.conf import settings
 
 from ..cache.quota_telemetry import extract_upstream_rate_limit
 from ..cache.redis_backend import get_cooldown_bounds
+from ..core import credentials
 from ..core.context import provider_upstream_events, record_upstream_event
 from ..core.sanitization import sanitize_error_message
 from ..offline import feeds as offline_feeds
@@ -212,7 +211,7 @@ async def _fetch_upstream_json(
 
 
 def _get_provider_secret(setting_name: str) -> str:
-    return os.environ.get(setting_name) or getattr(settings, setting_name, "")
+    return credentials.resolve_provider_secret(setting_name)
 
 
 async def query_cloudflare_radar(client: httpx.AsyncClient, ip: str) -> Dict[str, Any]:

@@ -16,6 +16,7 @@ from django.conf import settings
 from django.db import Error as DjangoDbError
 from django.db import close_old_connections, connections
 
+from ..core.runtime_config import is_source_enabled
 from ..models import IpIntelligenceCache
 from ..offline.feeds import collect_offline_databases_status
 from ..provider_registry import PROVIDER_REGISTRY, REDIS_TRANSPORT_ERRORS
@@ -151,7 +152,9 @@ async def build_dashboard_snapshot(*, now_dt: Optional[datetime] = None) -> Dict
             meta.key, (0, 0, 0, None, {})
         )
 
-        if meta.is_offline and meta.key not in available_offline_providers:
+        if not is_source_enabled(meta.key):
+            status_key, status_label = "disabled", "Disabled"
+        elif meta.is_offline and meta.key not in available_offline_providers:
             status_key = "db_missing"
             status_label = "Database Missing" if meta.key == "maxmind" else "Offline DB Missing"
         elif not configured:

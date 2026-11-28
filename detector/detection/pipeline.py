@@ -26,12 +26,14 @@ from ..cache.redis_backend import (
     provider_cache_key,
     provider_cooldown_key,
     safe_redis_mget,
-    set_cached_ip_snapshot,
     should_refresh_cached_maxmind_entry,
     should_refresh_cached_stopforumspam_entry,
 )
+from ..cache.redis_backend import set_cached_ip_snapshot as _shared_set_cached_ip_snapshot
 from ..core import sanitization
+from ..core.credentials import credential_block_reason, private_provider_keys
 from ..core.ip_utils import normalize_query_mode, parse_compact_flag
+from ..core.runtime_config import is_source_enabled
 from ..offline import cidr_attribution
 from ..offline import feeds as offline_feeds
 from ..offline import mmdb as offline_mmdb
@@ -55,6 +57,7 @@ from ..providers.common import (
     build_cooldown_provider_row,
     build_deferred_provider_row,
     build_unhandled_provider_error_row,
+    enabled_provider_specs,
     is_provider_result_cacheable,
     is_unconfigured_provider_row,
 )
@@ -71,7 +74,16 @@ _DEFAULT_REFRESH_COOLDOWN_SECONDS = 300
 _DEFAULT_SWR_BACKOFF_SECONDS = 600
 
 
+async def set_cached_ip_snapshot(ip: str, snapshot: Dict[str, Any], *, mode: str) -> Any:
+    """Writes the shared L1 snapshot unless this request used a personal credential."""
+    if private_provider_keys():
+        return None
+    return await _shared_set_cached_ip_snapshot(ip, snapshot, mode=mode)
+
+
 async def _safe_l2_aget_snapshot(ip: str, *, mode: str) -> Optional[Dict[str, Any]]:
+    if private_provider_keys():
+        return None
     try:
         return await l2_cache.aget_ip_snapshot(ip, mode=mode)
     except AssertionError as exc:
@@ -87,6 +99,15 @@ async def _safe_l2_amerge_snapshot(
     query_mode: str,
     now_dt: datetime,
 ) -> l2_cache.L2MergeResult:
+    if private_provider_keys():
+        return l2_cache.L2MergeResult(
+            saved=False,
+            degraded_fallback=False,
+            fetched_at=now_dt.isoformat(),
+            snapshot=None,
+            valid_commercial_count=0,
+            has_degraded_sources=False,
+        )
     try:
         return await l2_cache.amerge_and_upsert_l2_snapshot(
             ip,
@@ -196,7 +217,12 @@ async def _read_provider_caches(
 ) -> Tuple[Dict[str, Tuple[Dict[str, Any], Optional[str]]], Optional[Tuple[Optional[str], Optional[str]]]]:
     if get_redis_client() is None:
         return {}, None
-    read_specs = [spec for spec in PROVIDER_SPECS if spec.key not in NO_REDIS_CACHE_PROVIDER_KEYS]
+    private_keys = private_provider_keys()
+    read_specs = [
+        spec
+        for spec in enabled_provider_specs()
+        if spec.key not in NO_REDIS_CACHE_PROVIDER_KEYS and spec.key not in private_keys
+    ]
     keys = [provider_cache_key(spec.key, ip) for spec in read_specs]
     keys.append(provider_cache_key("ptr", ip))
     raw_values = await safe_redis_mget(keys)
@@ -223,7 +249,7 @@ def _plan_provider_execution(
     deferred: Set[str] = set()
     missed_cooldown_keys: List[str] = []
 
-    for spec in PROVIDER_SPECS:
+    for spec in enabled_provider_specs():
         key = spec.key
         is_expected = (
             key not in NO_REDIS_CACHE_PROVIDER_KEYS
@@ -341,6 +367,8 @@ def _assemble_detection_payload(
 
 
 async def _fetch_provider_cooldowns(active_redis: Any, missed_cooldown_keys: List[str]) -> Dict[str, Dict[str, Any]]:
+    private_keys = private_provider_keys()
+    missed_cooldown_keys = [k for k in missed_cooldown_keys if k not in private_keys]
     if active_redis is None or not missed_cooldown_keys:
         return {}
     raw_cooldowns = await safe_redis_mget([provider_cooldown_key(k) for k in missed_cooldown_keys])
@@ -358,11 +386,14 @@ async def _evaluate_quota_candidates(
     is_ipv4: bool,
 ) -> Tuple[Dict[str, Dict[str, Any]], Set[str]]:
     quota_dt = datetime.now(timezone.utc)
+    private_keys = private_provider_keys()
     quota_candidates = [
         spec.key
         for spec in candidate_specs
         if (
             spec.key not in OFFLINE_PROVIDER_KEYS
+            and spec.key not in private_keys
+            and credential_block_reason(spec.key) is None
             and (is_ipv4 or (spec.key not in DNSBL_PROVIDER_KEYS and spec.key not in {"shodan_internetdb", "iphunter"}))
             and is_provider_configured(spec.key)
         )
@@ -402,7 +433,7 @@ def _build_telemetry_entry(
     raw_res: Any,
     quota_consumed_keys: Set[str],
 ) -> Optional[Dict[str, Any]]:
-    if is_unconfigured_provider_row(row):
+    if is_unconfigured_provider_row(row) or provider_key in private_provider_keys():
         return None
     status_code = row.get("statusCode")
     is_timeout_outcome = bool(
@@ -448,7 +479,7 @@ def _build_cache_or_cooldown_write(
     now_iso: str,
     default_cooldown: int,
 ) -> Optional[Tuple[str, str, int]]:
-    if spec.key in NO_REDIS_CACHE_PROVIDER_KEYS:
+    if spec.key in NO_REDIS_CACHE_PROVIDER_KEYS or spec.key in private_provider_keys():
         return None
     if is_provider_result_cacheable(row):
         entry_payload: Dict[str, Any] = {"row": row, "cachedAt": now_iso, "sanitized": True}
@@ -563,6 +594,8 @@ def _has_transient_upstream_failures(
 
 
 async def _try_read_l1_snapshot(ip: str, normalized_mode: str) -> Optional[Dict[str, Any]]:
+    if private_provider_keys():
+        return None
     if normalized_mode == "light":
         full_snap = await get_cached_ip_snapshot(ip, mode="full")
         if full_snap is not None:
@@ -646,7 +679,7 @@ async def _rehydrate_snapshot_payload(
 
     merged_rows = [
         {**rows_by_key[spec.key], "isCached": spec.key not in NO_REDIS_CACHE_PROVIDER_KEYS}
-        for spec in PROVIDER_SPECS
+        for spec in enabled_provider_specs()
         if spec.key in rows_by_key
     ]
 
@@ -754,6 +787,8 @@ def _resolve_offline_tor_row(
     include_full_mode: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], FrozenSet[str], List[str]]:
     """Checks the offline Tor Onionoo mirror and defers online fallback in light mode on miss."""
+    if not is_source_enabled("tor_onionoo"):
+        return None, deferred_provider_keys, missed_cooldown_keys
     if "tor_onionoo" in cached_providers or "tor_onionoo" in deferred_provider_keys:
         return None, deferred_provider_keys, missed_cooldown_keys
     if not include_full_mode and normalized_mode != "light":
@@ -782,7 +817,7 @@ class SettledProviderState:
     cooldown_count: int = 0
 
     def ordered_rows(self) -> List[Dict[str, Any]]:
-        return [self.rows_by_key[spec.key] for spec in PROVIDER_SPECS if spec.key in self.rows_by_key]
+        return [self.rows_by_key[spec.key] for spec in enabled_provider_specs() if spec.key in self.rows_by_key]
 
 
 def _settle_executed_provider_row(
@@ -834,7 +869,7 @@ def _settle_provider_rows(
 ) -> SettledProviderState:
     """Materialises cached, deferred, cooldown, and completed provider rows in canonical order."""
     state = SettledProviderState()
-    for spec in PROVIDER_SPECS:
+    for spec in enabled_provider_specs():
         key = spec.key
         if key in cached_providers:
             row, cached_at = cached_providers[key]

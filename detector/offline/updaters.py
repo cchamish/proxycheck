@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 import httpx
-from django.conf import settings
 from django.core.management.base import CommandError
 
+from ..core.runtime_config import is_source_enabled, resolve_global_secret
 from ..core.sanitization import sanitize_error_message
-from ..provider_registry import USER_AGENT_HEADER
+from ..provider_registry import PROVIDER_REGISTRY, USER_AGENT_HEADER
 from .cidr_attribution import clear_offline_intelligence_caches
 from .feeds import (
     classify_rezmoss_provider,
@@ -575,10 +575,17 @@ class OfflineDbUpdater:
         force: bool,
         dry_run: bool,
     ) -> int:
-        account_id = (os.environ.get("MAXMIND_ACCOUNT_ID") or getattr(settings, "MAXMIND_ACCOUNT_ID", "") or "").strip()
-        license_key = (
-            os.environ.get("MAXMIND_LICENSE_KEY") or getattr(settings, "MAXMIND_LICENSE_KEY", "") or ""
-        ).strip()
+        account_res = resolve_global_secret("MAXMIND_ACCOUNT_ID")
+        license_res = resolve_global_secret("MAXMIND_LICENSE_KEY")
+        if account_res.error or license_res.error:
+            self.stderr.write(
+                self.style.ERROR(
+                    "Skipped MaxMind updates: the MaxMind credentials saved in the browser settings cannot be decrypted."
+                )
+            )
+            return 1
+        account_id = str(account_res.value or "").strip()
+        license_key = str(license_res.value or "").strip()
         if not account_id or not license_key:
             self.stdout.write(
                 self.style.WARNING(
@@ -1447,6 +1454,10 @@ class OfflineDbUpdater:
             if unknown:
                 raise CommandError(f"Unknown --sources value: {', '.join(unknown)}")
             selected = {_SOURCE_ALIASES[tok] for tok in tokens}
+        disabled = {meta.key for meta in PROVIDER_REGISTRY if not is_source_enabled(meta.key)} & selected
+        for source in sorted(disabled):
+            self.stdout.write(f"Skipping {source}: disabled in Settings.")
+        selected -= disabled
 
         force = bool(options.get("force"))
         dry_run = bool(options.get("dry_run"))

@@ -78,3 +78,56 @@ class RangeblockSyncState(models.Model):
 
     def __str__(self) -> str:
         return f"{self.wiki_dbname} (log_id={self.last_log_id})"
+
+
+class RuntimeSetting(models.Model):
+    """Stores one browser-edited global runtime setting; sensitive values are AES-GCM encrypted."""
+
+    name = models.CharField(max_length=96, unique=True)
+    value = models.TextField(blank=True, default="")
+    is_encrypted = models.BooleanField(default=False)
+    updated_by = models.CharField(max_length=255, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "detector_runtime_setting"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PersonalVault(models.Model):
+    """Holds only wrapped copies of a user's vault DEK; the passphrase, PRF output and raw DEK never reach the server store."""
+
+    username = models.CharField(max_length=255, unique=True)
+    kdf_salt = models.CharField(max_length=64)
+    kdf_iterations = models.PositiveIntegerField()
+    wrapped_dek = models.TextField()
+    passkeys = models.JSONField(default=list)
+    key_check = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "detector_personal_vault"
+
+    def __str__(self) -> str:
+        return self.username
+
+
+class PersonalApiKey(models.Model):
+    """Stores one provider API key encrypted under its owner's vault DEK."""
+
+    username = models.CharField(max_length=255)
+    setting_name = models.CharField(max_length=96)
+    ciphertext = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "detector_personal_api_key"
+        constraints = [
+            models.UniqueConstraint(fields=["username", "setting_name"], name="uniq_personal_key_user_setting"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.username}:{self.setting_name}"

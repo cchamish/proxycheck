@@ -20,16 +20,21 @@ _FALLBACK_SPA_HTML = """<!doctype html>
 </html>"""
 
 
+def read_spa_index_html() -> str:
+    """Returns the compiled SPA shell, or a minimal fallback when the build or filesystem is unavailable."""
+    index_path = Path(settings.BASE_DIR) / "dist" / "index.html"
+    try:
+        html_content = index_path.read_text(encoding="utf-8") if index_path.is_file() else None
+    except OSError:
+        html_content = None
+    return html_content or _FALLBACK_SPA_HTML
+
+
 async def spa_index(request):
     """Serves the compiled index page for client-side SPA routes outside API, OAuth, and static asset paths."""
     get_token(request)
-    index_path = Path(settings.BASE_DIR) / "dist" / "index.html"
-
-    def read_index() -> Optional[str]:
-        return index_path.read_text(encoding="utf-8") if index_path.is_file() else None
-
-    html_content = await asyncio.to_thread(read_index)
-    return HttpResponse(html_content or _FALLBACK_SPA_HTML, content_type="text/html; charset=utf-8")
+    html_content = await asyncio.to_thread(read_spa_index_html)
+    return HttpResponse(html_content, content_type="text/html; charset=utf-8")
 
 
 @require_safe

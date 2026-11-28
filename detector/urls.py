@@ -6,7 +6,7 @@ behind Toolforge ingress and Vite development proxies.
 
 from django.urls import path
 
-from . import views
+from . import settings_views, views
 
 urlpatterns = [
     path("detect", views.detect_ip, name="detect_ip"),
@@ -37,4 +37,22 @@ urlpatterns = [
     path("admin/provider-dashboard", views.admin_provider_dashboard),
     path("status/", views.system_status, name="system_status"),
     path("status", views.system_status),
+    path("setup-status/", settings_views.setup_status, name="setup_status"),
+    path("setup-status", settings_views.setup_status),
+    path("settings/", settings_views.settings_overview, name="settings_overview"),
+    path("settings", settings_views.settings_overview),
+    path("settings/global/", settings_views.settings_global_update, name="settings_global_update"),
+    path("settings/global", settings_views.settings_global_update),
+    path("settings/personal/", settings_views.personal_keys_update, name="settings_personal_update"),
+    path("settings/personal", settings_views.personal_keys_update),
+    path("settings/vault/create/", settings_views.vault_create, name="settings_vault_create"),
+    path("settings/vault/create", settings_views.vault_create),
+    path("settings/vault/unlock/", settings_views.vault_unlock, name="settings_vault_unlock"),
+    path("settings/vault/unlock", settings_views.vault_unlock),
+    path("settings/vault/reset/", settings_views.vault_reset, name="settings_vault_reset"),
+    path("settings/vault/reset", settings_views.vault_reset),
+    path("settings/vault/passkeys/", settings_views.vault_add_passkey, name="settings_vault_add_passkey"),
+    path("settings/vault/passkeys", settings_views.vault_add_passkey),
+    path("settings/vault/passkeys/remove/", settings_views.vault_remove_passkey, name="settings_vault_remove_passkey"),
+    path("settings/vault/passkeys/remove", settings_views.vault_remove_passkey),
 ]

@@ -113,3 +113,111 @@ class AsyncWhiteNoiseMiddleware(WhiteNoiseMiddleware):
         for key, value in response.headers:
             http_response[key] = value
         return http_response
+
+
+def _request_path(request) -> str:
+    return getattr(request, "path_info", None) or getattr(request, "path", "") or ""
+
+
+class _AsyncCapableMiddleware:
+    """Base for middleware that supports both sync and async request handling."""
+
+    sync_capable = True
+    async_capable = True
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+        if iscoroutinefunction(self.get_response):
+            markcoroutinefunction(self)
+
+    def __call__(self, request):
+        if iscoroutinefunction(self):
+            return self.__acall__(request)
+        early = self.before_sync(request)
+        return early if early is not None else self.get_response(request)
+
+    async def __acall__(self, request):
+        early = await self.before_async(request)
+        if early is not None:
+            return early
+        return await self.get_response(request)
+
+    def before_sync(self, request):
+        return None
+
+    async def before_async(self, request):
+        return self.before_sync(request)
+
+
+class RuntimeConfigMiddleware(_AsyncCapableMiddleware):
+    """Reloads browser-edited runtime settings (throttled) outside the event loop before each request."""
+
+    def before_sync(self, request):
+        from .core.runtime_config import refresh_runtime_settings
+
+        try:
+            refresh_runtime_settings()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Runtime settings refresh raised %s", type(exc).__name__)
+        return None
+
+    async def before_async(self, request):
+        from asgiref.sync import sync_to_async
+
+        await sync_to_async(self.before_sync)(request)
+        return None
+
+
+_GATE_ALWAYS_ALLOWED_PREFIXES = ("/api/v1/setup-status",)
+_GATE_ALLOWED_WHEN_KEYED_PREFIXES = ("/api/v1/auth/", "/api/v1/settings", "/oauth/", "/api/oauth/")
+
+
+class BootstrapGateMiddleware(_AsyncCapableMiddleware):
+    """
+    Returns a JSON 503 for API calls while required env-only configuration is missing, so the SPA
+    can show the setup page instead of failing. Without DJANGO_SECRET_KEY even sign-in is closed.
+    """
+
+    def before_sync(self, request):
+        from django.http import JsonResponse
+
+        from .setup_diag.bootstrap import is_secret_key_missing, is_setup_gate_enabled, missing_bootstrap_settings
+
+        path = _request_path(request)
+        if not is_setup_gate_enabled() or not path.startswith(("/api/", "/oauth/")):
+            return None
+        if path.startswith(_GATE_ALWAYS_ALLOWED_PREFIXES):
+            return None
+        if not missing_bootstrap_settings():
+            return None
+        if not is_secret_key_missing() and path.startswith(_GATE_ALLOWED_WHEN_KEYED_PREFIXES):
+            return None
+        response = JsonResponse(
+            {
+                "error": "setup_required",
+                "message": "Proxycheck is not fully configured yet. Please contact the project maintainer.",
+            },
+            status=503,
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class SafeErrorMiddleware(_AsyncCapableMiddleware):
+    """Turns unhandled view exceptions into a JSON error (API) or the SPA shell (pages) instead of a crash page."""
+
+    def process_exception(self, request, exception):
+        from django.http import HttpResponse, JsonResponse
+
+        logger.exception("Unhandled exception for %s", _request_path(request), exc_info=exception)
+        if _request_path(request).startswith("/api/"):
+            response = JsonResponse(
+                {"error": "internal_error", "message": "Something went wrong. Please try again later."},
+                status=500,
+            )
+        else:
+            from proxycheck.urls import read_spa_index_html
+
+            response = HttpResponse(read_spa_index_html(), content_type="text/html; charset=utf-8", status=200)
+        response["Cache-Control"] = "no-store"
+        return response

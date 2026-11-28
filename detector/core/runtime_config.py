@@ -388,15 +388,6 @@ def refresh_runtime_settings(*, force: bool = False) -> None:
         _snapshot = new_snapshot
 
 
-def reset_runtime_settings_cache() -> None:
-    """Restores patched settings and forgets the cached snapshot (used by tests and after writes)."""
-    global _snapshot, _loaded_at
-    with _state_lock:
-        _apply_snapshot(_Snapshot(values={}, errors={}, meta={}))
-        _snapshot = _Snapshot(values={}, errors={}, meta={})
-        _loaded_at = 0.0
-
-
 def get_snapshot() -> _Snapshot:
     refresh_runtime_settings()
     return _snapshot

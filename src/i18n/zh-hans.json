@@ -1,6 +1,7 @@
 {
   "app-title": "Proxycheck",
   "header-status": "状态",
+  "header-settings": "设置",
   "header-logout": "退出登录",
   "header-language-aria": "切换语言",
   "header-theme-to-light": "切换到浅色模式",

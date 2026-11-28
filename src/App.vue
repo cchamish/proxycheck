@@ -34,7 +34,8 @@
     </header>
 
     <main class="app-main">
-      <div v-if="!user.isLoggedIn" class="barrier">
+      <setup-gate v-if="setupStatus && !setupStatus.configured" :status="setupStatus" />
+      <div v-else-if="!user.isLoggedIn" class="barrier">
         <cdx-message
           v-if="sessionExpiredMessage"
           type="warning"
@@ -156,6 +157,10 @@
               @unauthorised="handleDashboardUnauthorised"
             />
           </cdx-tab>
+
+          <cdx-tab name="settings" :label="t('header-settings')">
+            <settings-page v-if="activeTab === 'settings'" @unauthorised="fetchUserStatus" />
+          </cdx-tab>
         </cdx-tabs>
       </div>
     </main>
@@ -221,6 +226,8 @@ import AboutNoteModal from './components/AboutNoteModal.vue';
 import DetectorResultView from './components/DetectorResultView.vue';
 import ProviderDashboardView from './components/ProviderDashboardView.vue';
 import RangeblockFinderView from './components/RangeblockFinderView.vue';
+import SettingsPage from './components/SettingsPage.vue';
+import SetupGate from './components/SetupGate.vue';
 import {
   REQUIRED_USER_RIGHTS,
   buildDiagnosticMetrics,
@@ -240,6 +247,7 @@ import {
   type RangeblockSummary,
 } from './utils/ip-detector-logic';
 import { handleLocaleStorageSync, normaliseLocale, useI18n } from './utils/i18n';
+import { getJson, type SetupStatus } from './utils/settings-api';
 
 const { locale, currentLocaleLabel, localeMenuItems, t } = useI18n();
 
@@ -369,6 +377,12 @@ let rbAbortController: AbortController | null = null;
 let rbRequestSeq = 0;
 
 const isAboutOpen = ref(false);
+const setupStatus = ref<SetupStatus | null>(null);
+
+async function fetchSetupStatus(): Promise<void> {
+  const res = await getJson<SetupStatus>('/api/v1/setup-status/');
+  setupStatus.value = res.ok && res.data ? res.data : null;
+}
 const inputIp = ref('');
 const nowTimestampMs = ref(Date.now());
 const isAdminUser = computed(() => isAuthorisedAdminUser(user.value));
@@ -423,8 +437,8 @@ function syncBrowserUrlState(
     params.set('tab', 'rb');
     if (wiki && /^[a-z0-9_]{2,64}$/.test(wiki)) params.set('wiki', wiki);
     else params.delete('wiki');
-  } else if (tab === 'status') {
-    params.set('tab', 'status');
+  } else if (tab === 'status' || tab === 'settings') {
+    params.set('tab', tab);
     params.delete('wiki');
   } else {
     params.delete('tab');
@@ -690,13 +704,13 @@ onMounted(async () => {
   const rawTab = (params.get('tab') || '').trim().toLowerCase();
   const rawWiki = (params.get('wiki') || '').trim().toLowerCase();
   const initialTab: AppTab =
-    rawTab === 'status' ? 'status' : rawTab === 'rb' || rawTab === 'rangeblock' ? 'rb' : 'detector';
+    rawTab === 'status' || rawTab === 'settings' ? rawTab : rawTab === 'rb' || rawTab === 'rangeblock' ? 'rb' : 'detector';
   const initialWiki = /^[a-z0-9_]{2,64}$/.test(rawWiki) ? rawWiki : null;
 
   selectedRbWiki.value = initialWiki;
   if (initialIp) inputIp.value = initialIp;
 
-  await fetchUserStatus();
+  await Promise.all([fetchSetupStatus(), fetchUserStatus()]);
   if (initialTab === 'status' && !isAdminUser.value) {
     activeTab.value = 'detector';
     syncBrowserUrlState(initialIp || null, 'detector', null);

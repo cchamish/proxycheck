@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { readCsrfTokenFromDocumentCookie } from './ip-detector-logic';
 
 export interface ApiResult<T> {
@@ -63,9 +64,9 @@ export function describeApiError(status: number, data: unknown): string {
     return message;
   }
   if (status === 403) {
-    return 'You do not have permission to change these settings.';
+    return t('settings-api-forbidden');
   }
-  return `Request failed (HTTP ${status}).`;
+  return t('settings-api-failed-http', { status });
 }
 
 async function request<T>(url: string, init: RequestInit): Promise<ApiResult<T>> {
@@ -74,7 +75,7 @@ async function request<T>(url: string, init: RequestInit): Promise<ApiResult<T>>
     const data = (await res.json().catch(() => null)) as T | null;
     return { ok: res.ok, status: res.status, data, message: res.ok ? '' : describeApiError(res.status, data) };
   } catch {
-    return { ok: false, status: 0, data: null, message: 'Network error. Please try again.' };
+    return { ok: false, status: 0, data: null, message: t('settings-api-network-error') };
   }
 }
 

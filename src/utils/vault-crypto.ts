@@ -4,6 +4,8 @@
  * (PBKDF2-SHA256) or a passkey's WebAuthn PRF output (HKDF-SHA256). Only wrapped copies reach the server.
  */
 
+import { t } from './i18n';
+
 export const DEFAULT_PBKDF2_ITERATIONS = 600_000;
 const DEK_BYTES = 32;
 const IV_BYTES = 12;
@@ -31,7 +33,7 @@ export class VaultCryptoError extends Error {}
 function subtle(): SubtleCrypto {
   const api = globalThis.crypto?.subtle;
   if (!api) {
-    throw new VaultCryptoError('This browser does not support WebCrypto (a secure HTTPS context is required).');
+    throw new VaultCryptoError(t('settings-vault-error-no-webcrypto'));
   }
   return api;
 }
@@ -59,7 +61,7 @@ export function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
   try {
     binary = atob(padded);
   } catch {
-    throw new VaultCryptoError('Invalid base64 data.');
+    throw new VaultCryptoError(t('settings-vault-error-invalid-base64'));
   }
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -70,7 +72,7 @@ export function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
 
 export async function derivePassphraseKey(passphrase: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<CryptoKey> {
   if (!passphrase) {
-    throw new VaultCryptoError('Enter your vault passphrase.');
+    throw new VaultCryptoError(t('settings-vault-error-enter-passphrase'));
   }
   const material = await subtle().importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
   return subtle().deriveKey(
@@ -105,20 +107,20 @@ export async function wrapDek(wrappingKey: CryptoKey, dek: Uint8Array<ArrayBuffe
 export async function unwrapDek(wrappingKey: CryptoKey, wrapped: string): Promise<Uint8Array<ArrayBuffer>> {
   const raw = base64ToBytes(wrapped);
   if (raw.length <= IV_BYTES) {
-    throw new VaultCryptoError('Wrapped vault key is malformed.');
+    throw new VaultCryptoError(t('settings-vault-error-malformed-key'));
   }
   try {
     const plain = await subtle().decrypt({ name: 'AES-GCM', iv: raw.slice(0, IV_BYTES) }, wrappingKey, raw.slice(IV_BYTES));
     const dek = new Uint8Array(plain);
     if (dek.length !== DEK_BYTES) {
-      throw new VaultCryptoError('Wrapped vault key is malformed.');
+      throw new VaultCryptoError(t('settings-vault-error-malformed-key'));
     }
     return dek;
   } catch (err) {
     if (err instanceof VaultCryptoError) {
       throw err;
     }
-    throw new VaultCryptoError('Wrong passphrase or passkey.');
+    throw new VaultCryptoError(t('settings-vault-error-wrong-credential'));
   }
 }
 
@@ -168,7 +170,7 @@ async function evaluatePrf(credentialIds: string[], prfSalt: Uint8Array<ArrayBuf
   })) as PublicKeyCredential | null;
   const output = assertion ? readPrfOutput(assertion) : undefined;
   if (!assertion || !output) {
-    throw new VaultCryptoError('This passkey does not support the PRF extension.');
+    throw new VaultCryptoError(t('settings-vault-error-no-prf'));
   }
   return { id: bytesToBase64Url(new Uint8Array(assertion.rawId)), output };
 }
@@ -189,7 +191,7 @@ export async function registerPasskey(username: string, dekBase64: string, label
     },
   })) as PublicKeyCredential | null;
   if (!created) {
-    throw new VaultCryptoError('Passkey registration was cancelled.');
+    throw new VaultCryptoError(t('settings-vault-error-passkey-cancelled'));
   }
   const id = bytesToBase64Url(new Uint8Array(created.rawId));
   const prfSalt = randomBytes(32);
@@ -209,5 +211,5 @@ export async function unlockWithPasskey(records: PasskeyRecord[]): Promise<strin
       }
     }
   }
-  throw new VaultCryptoError('None of your registered passkeys could unlock the vault.');
+  throw new VaultCryptoError(t('settings-vault-error-passkey-unlock-failed'));
 }

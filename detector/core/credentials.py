@@ -17,10 +17,6 @@ PERSONAL_LOCKED_STATUS = 401
 SAVED_KEY_INVALID_STATUS = 422
 
 
-def get_personal_context():
-    return _personal_context.get()
-
-
 @contextlib.contextmanager
 def personal_credentials(ctx) -> Iterator[None]:
     token = _personal_context.set(ctx)

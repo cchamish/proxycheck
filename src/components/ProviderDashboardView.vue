@@ -1,14 +1,10 @@
 <template>
-  <cdx-dialog
-    v-model:open="dialogOpen"
-    :title="t('dashboard-title')"
-    :subtitle="t('dashboard-subtitle')"
-    :use-close-button="true"
-    :default-action="{ label: t('common-close') }"
-    class="provider-dashboard-dialog"
-    @default="dialogOpen = false"
-  >
-    <div class="dashboard">
+  <section class="tab-panel dashboard" :aria-label="t('dashboard-title')">
+    <div class="dashboard__header">
+      <div class="stack stack--tight">
+        <h2 class="card-heading">{{ t('dashboard-title') }}</h2>
+        <p class="text-subtle dashboard__subtitle">{{ t('dashboard-subtitle') }}</p>
+      </div>
       <div class="dashboard__toolbar">
         <div class="inline-group">
           <cdx-info-chip :status="snapshot?.redisAvailable ? 'success' : 'warning'">
@@ -27,213 +23,212 @@
           {{ isLoading ? t('dashboard-refreshing') : t('dashboard-refresh') }}
         </cdx-button>
       </div>
+    </div>
 
-      <cdx-message v-if="errorMessage" type="error" :inline="false">
-        {{ errorMessage }}
-      </cdx-message>
+    <cdx-message v-if="errorMessage" type="error" :inline="false">
+      {{ errorMessage }}
+    </cdx-message>
 
-      <div v-if="snapshot" class="kpi-grid">
-        <div class="kpi">
-          <span class="kpi__label">{{ t('dashboard-kpi-requests') }}</span>
-          <strong class="kpi__value">{{ formatCount(snapshot.global.totalRequestsToday) }}</strong>
-          <span class="text-subtle">
-            {{ t('dashboard-kpi-session', { count: formatCount(snapshot.global.authSession) }) }} &middot;
-            {{ t('dashboard-kpi-gadget', { count: formatCount(snapshot.global.authGadget) }) }}
-          </span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi__label">{{ t('dashboard-kpi-cache-rate') }}</span>
-          <strong class="kpi__value">{{ snapshot.global.fullCacheHitRatePercent.toFixed(1) }}%</strong>
-          <span class="text-subtle">
-            {{ t('dashboard-kpi-hit', { count: formatCount(snapshot.global.cacheHit) }) }} &middot;
-            {{ t('dashboard-kpi-partial', { count: formatCount(snapshot.global.cachePartial) }) }} &middot;
-            {{ t('dashboard-kpi-miss', { count: formatCount(snapshot.global.cacheMiss) }) }}
-          </span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi__label">{{ t('dashboard-kpi-quota-blocks') }}</span>
-          <strong
-            class="kpi__value"
-            :class="{ 'text-warning': snapshot.global.totalQuotaBlocksToday > 0 }"
-          >
-            {{ formatCount(snapshot.global.totalQuotaBlocksToday) }}
-          </strong>
-          <span class="text-subtle">
-            {{ t('dashboard-kpi-local-guards', { count: formatCount(snapshot.global.activeQuotaGuardCount) }) }}
-          </span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi__label">{{ t('dashboard-kpi-cooldowns') }}</span>
-          <strong
-            class="kpi__value"
-            :class="{ 'text-warning': snapshot.global.activeCooldownCount > 0 }"
-          >
-            {{ formatCount(snapshot.global.activeCooldownCount) }}
-          </strong>
-          <span class="text-subtle">{{ t('dashboard-kpi-circuit-breakers') }}</span>
-        </div>
+    <div v-if="snapshot" class="kpi-grid">
+      <div class="kpi">
+        <span class="kpi__label">{{ t('dashboard-kpi-requests') }}</span>
+        <strong class="kpi__value">{{ formatCount(snapshot.global.totalRequestsToday) }}</strong>
+        <span class="text-subtle">
+          {{ t('dashboard-kpi-session', { count: formatCount(snapshot.global.authSession) }) }} &middot;
+          {{ t('dashboard-kpi-gadget', { count: formatCount(snapshot.global.authGadget) }) }}
+        </span>
       </div>
 
-      <section v-if="snapshot" class="dashboard__section">
-        <h3 class="card-heading">{{ t('dashboard-section-cache') }}</h3>
-        <div class="kpi-grid">
-          <div class="kpi">
-            <span class="kpi__label">{{ t('dashboard-kpi-dual-layer-rate') }}</span>
-            <strong class="kpi__value">{{ cacheTelemetry.dualLayerHitRatePercent.toFixed(1) }}%</strong>
-            <span class="text-subtle">
-              {{ t('dashboard-kpi-l1-hit', { count: formatCount(cacheTelemetry.l1Hit) }) }} &middot;
-              {{ t('dashboard-kpi-upstream-miss', { count: formatCount(cacheTelemetry.upstreamMiss) }) }}
-            </span>
-          </div>
+      <div class="kpi">
+        <span class="kpi__label">{{ t('dashboard-kpi-cache-rate') }}</span>
+        <strong class="kpi__value">{{ snapshot.global.fullCacheHitRatePercent.toFixed(1) }}%</strong>
+        <span class="text-subtle">
+          {{ t('dashboard-kpi-hit', { count: formatCount(snapshot.global.cacheHit) }) }} &middot;
+          {{ t('dashboard-kpi-partial', { count: formatCount(snapshot.global.cachePartial) }) }} &middot;
+          {{ t('dashboard-kpi-miss', { count: formatCount(snapshot.global.cacheMiss) }) }}
+        </span>
+      </div>
 
-          <div class="kpi">
-            <span class="kpi__label">{{ t('dashboard-kpi-l2-hits') }}</span>
-            <strong class="kpi__value">
-              {{ formatCount(cacheTelemetry.l2HitFresh + cacheTelemetry.l2HitStaleSwr) }}
-            </strong>
-            <span class="text-subtle">
-              {{ t('dashboard-kpi-l2-fresh', { count: formatCount(cacheTelemetry.l2HitFresh) }) }} &middot;
-              {{ t('dashboard-kpi-l2-stale', { count: formatCount(cacheTelemetry.l2HitStaleSwr) }) }}
-            </span>
-          </div>
+      <div class="kpi">
+        <span class="kpi__label">{{ t('dashboard-kpi-quota-blocks') }}</span>
+        <strong
+          class="kpi__value"
+          :class="{ 'text-warning': snapshot.global.totalQuotaBlocksToday > 0 }"
+        >
+          {{ formatCount(snapshot.global.totalQuotaBlocksToday) }}
+        </strong>
+        <span class="text-subtle">
+          {{ t('dashboard-kpi-local-guards', { count: formatCount(snapshot.global.activeQuotaGuardCount) }) }}
+        </span>
+      </div>
 
-          <div class="kpi">
-            <span class="kpi__label">{{ t('dashboard-kpi-l2-rows') }}</span>
-            <strong class="kpi__value">
-              {{ cacheTelemetry.l2EstimatedRows !== null ? formatCount(cacheTelemetry.l2EstimatedRows) : t('dashboard-kpi-unavailable') }}
-            </strong>
-            <span class="text-subtle">{{ t('dashboard-kpi-l2-subtitle') }}</span>
-          </div>
+      <div class="kpi">
+        <span class="kpi__label">{{ t('dashboard-kpi-cooldowns') }}</span>
+        <strong
+          class="kpi__value"
+          :class="{ 'text-warning': snapshot.global.activeCooldownCount > 0 }"
+        >
+          {{ formatCount(snapshot.global.activeCooldownCount) }}
+        </strong>
+        <span class="text-subtle">{{ t('dashboard-kpi-circuit-breakers') }}</span>
+      </div>
+    </div>
 
-          <div class="kpi">
-            <span class="kpi__label">{{ t('dashboard-kpi-refreshes') }}</span>
-            <strong
-              class="kpi__value"
-              :class="{ 'text-warning': cacheTelemetry.refreshRateLimited > 0 }"
-            >
-              {{ formatCount(cacheTelemetry.refreshOk) }}
-            </strong>
-            <span class="text-subtle">
-              {{ t('dashboard-kpi-refresh-ok', { count: formatCount(cacheTelemetry.refreshOk) }) }} &middot;
-              {{ t('dashboard-kpi-refresh-429', { count: formatCount(cacheTelemetry.refreshRateLimited) }) }}
-            </span>
-          </div>
+    <section v-if="snapshot" class="dashboard__section">
+      <h3 class="card-heading">{{ t('dashboard-section-cache') }}</h3>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <span class="kpi__label">{{ t('dashboard-kpi-dual-layer-rate') }}</span>
+          <strong class="kpi__value">{{ cacheTelemetry.dualLayerHitRatePercent.toFixed(1) }}%</strong>
+          <span class="text-subtle">
+            {{ t('dashboard-kpi-l1-hit', { count: formatCount(cacheTelemetry.l1Hit) }) }} &middot;
+            {{ t('dashboard-kpi-upstream-miss', { count: formatCount(cacheTelemetry.upstreamMiss) }) }}
+          </span>
         </div>
-      </section>
 
+        <div class="kpi">
+          <span class="kpi__label">{{ t('dashboard-kpi-l2-hits') }}</span>
+          <strong class="kpi__value">
+            {{ formatCount(cacheTelemetry.l2HitFresh + cacheTelemetry.l2HitStaleSwr) }}
+          </strong>
+          <span class="text-subtle">
+            {{ t('dashboard-kpi-l2-fresh', { count: formatCount(cacheTelemetry.l2HitFresh) }) }} &middot;
+            {{ t('dashboard-kpi-l2-stale', { count: formatCount(cacheTelemetry.l2HitStaleSwr) }) }}
+          </span>
+        </div>
+
+        <div class="kpi">
+          <span class="kpi__label">{{ t('dashboard-kpi-l2-rows') }}</span>
+          <strong class="kpi__value">
+            {{ cacheTelemetry.l2EstimatedRows !== null ? formatCount(cacheTelemetry.l2EstimatedRows) : t('dashboard-kpi-unavailable') }}
+          </strong>
+          <span class="text-subtle">{{ t('dashboard-kpi-l2-subtitle') }}</span>
+        </div>
+
+        <div class="kpi">
+          <span class="kpi__label">{{ t('dashboard-kpi-refreshes') }}</span>
+          <strong
+            class="kpi__value"
+            :class="{ 'text-warning': cacheTelemetry.refreshRateLimited > 0 }"
+          >
+            {{ formatCount(cacheTelemetry.refreshOk) }}
+          </strong>
+          <span class="text-subtle">
+            {{ t('dashboard-kpi-refresh-ok', { count: formatCount(cacheTelemetry.refreshOk) }) }} &middot;
+            {{ t('dashboard-kpi-refresh-429', { count: formatCount(cacheTelemetry.refreshRateLimited) }) }}
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <cdx-table
+      v-if="snapshot"
+      :caption="t('dashboard-providers-caption')"
+      :hide-caption="true"
+      :columns="providerColumns"
+      :data="snapshot.providers"
+    >
+      <template #item-name="{ row }">
+        <strong>{{ row.name }}</strong>
+      </template>
+      <template #item-status="{ row }">
+        <cdx-info-chip
+          :status="getProviderChipStatus(row as ProviderDashboardRow)"
+          :title="row.cooldownReason || undefined"
+        >
+          {{ row.status }}
+        </cdx-info-chip>
+      </template>
+      <template #item-minuteQuota="{ row }">
+        <span class="table-cell-inline">
+          <span>{{ formatQuotaPair(row.minuteUsed, row.minuteLimit, t('dashboard-quota-unit-min')) }}</span>
+          <template v-if="row.minuteLimit > 0">
+            <cdx-info-chip
+              v-if="getQuotaChipStatus(row.minuteUsed, row.minuteLimit)"
+              :status="getQuotaChipStatus(row.minuteUsed, row.minuteLimit)!"
+              :aria-label="t('dashboard-quota-minute-aria', { provider: row.name })"
+            >
+              {{ computeQuotaUsagePercent(row.minuteUsed, row.minuteLimit) }}%
+            </cdx-info-chip>
+            <span v-else>({{ computeQuotaUsagePercent(row.minuteUsed, row.minuteLimit) }}%)</span>
+          </template>
+        </span>
+      </template>
+      <template #item-dailyQuota="{ row }">
+        <span class="table-cell-inline">
+          <span>{{ formatQuotaPair(row.dailyUsed, row.dailyLimit, t('dashboard-quota-unit-day')) }}</span>
+          <template v-if="row.dailyLimit > 0">
+            <cdx-info-chip
+              v-if="getQuotaChipStatus(row.dailyUsed, row.dailyLimit)"
+              :status="getQuotaChipStatus(row.dailyUsed, row.dailyLimit)!"
+              :aria-label="t('dashboard-quota-daily-aria', { provider: row.name })"
+            >
+              {{ computeQuotaUsagePercent(row.dailyUsed, row.dailyLimit) }}%
+            </cdx-info-chip>
+            <span v-else>({{ computeQuotaUsagePercent(row.dailyUsed, row.dailyLimit) }}%)</span>
+          </template>
+        </span>
+      </template>
+      <template #item-upstream="{ row }">
+        {{ formatUpstreamQuotaLabel(row as ProviderDashboardRow) }}
+      </template>
+      <template #item-telemetry="{ row }">
+        <span class="table-cell-inline">
+          <span>
+            {{ formatCount(row.telemetry.ok) }} / {{ formatCount(row.telemetry.cacheHit) }} /
+            {{ formatCount(row.telemetry.rateLimited429) }} / {{ formatCount(row.telemetry.quotaBlocked) }}
+          </span>
+          <cdx-info-chip
+            v-if="row.telemetry.rateLimited429 > 0"
+            status="warning"
+            :title="t('dashboard-telemetry-429-title')"
+          >
+            429
+          </cdx-info-chip>
+          <cdx-info-chip
+            v-if="row.telemetry.quotaBlocked > 0"
+            status="warning"
+            :title="t('dashboard-telemetry-blocked-title')"
+          >
+            {{ t('dashboard-telemetry-blocked') }}
+          </cdx-info-chip>
+          <span v-if="row.telemetry.error5xx > 0 || row.telemetry.timeout > 0" class="text-subtle">
+            {{ t('dashboard-telemetry-5xx', { count: formatCount(row.telemetry.error5xx) }) }} &middot;
+            {{ t('dashboard-telemetry-timeouts', { count: formatCount(row.telemetry.timeout) }) }}
+          </span>
+        </span>
+      </template>
+    </cdx-table>
+
+    <section v-if="snapshot?.offlineDatabases?.length" class="dashboard__section">
       <cdx-table
-        v-if="snapshot"
-        :caption="t('dashboard-providers-caption')"
-        :hide-caption="true"
-        :columns="providerColumns"
-        :data="snapshot.providers"
+        :caption="t('dashboard-offline-caption')"
+        :columns="offlineDbColumns"
+        :data="snapshot.offlineDatabases"
       >
-        <template #item-name="{ row }">
-          <strong>{{ row.name }}</strong>
+        <template #item-filename="{ row }">
+          <code>{{ row.filename }}</code>
         </template>
         <template #item-status="{ row }">
-          <cdx-info-chip
-            :status="getProviderChipStatus(row as ProviderDashboardRow)"
-            :title="row.cooldownReason || undefined"
-          >
-            {{ row.status }}
+          <cdx-info-chip :status="getOfflineDbChipStatus(row as OfflineDatabaseEntry)">
+            {{ row.statusLabel }}
           </cdx-info-chip>
         </template>
-        <template #item-minuteQuota="{ row }">
-          <span class="table-cell-inline">
-            <span>{{ formatQuotaPair(row.minuteUsed, row.minuteLimit, t('dashboard-quota-unit-min')) }}</span>
-            <template v-if="row.minuteLimit > 0">
-              <cdx-info-chip
-                v-if="getQuotaChipStatus(row.minuteUsed, row.minuteLimit)"
-                :status="getQuotaChipStatus(row.minuteUsed, row.minuteLimit)!"
-                :aria-label="t('dashboard-quota-minute-aria', { provider: row.name })"
-              >
-                {{ computeQuotaUsagePercent(row.minuteUsed, row.minuteLimit) }}%
-              </cdx-info-chip>
-              <span v-else>({{ computeQuotaUsagePercent(row.minuteUsed, row.minuteLimit) }}%)</span>
-            </template>
-          </span>
+        <template #item-size="{ row }">
+          {{ formatByteSize(row.sizeBytes) }}
         </template>
-        <template #item-dailyQuota="{ row }">
-          <span class="table-cell-inline">
-            <span>{{ formatQuotaPair(row.dailyUsed, row.dailyLimit, t('dashboard-quota-unit-day')) }}</span>
-            <template v-if="row.dailyLimit > 0">
-              <cdx-info-chip
-                v-if="getQuotaChipStatus(row.dailyUsed, row.dailyLimit)"
-                :status="getQuotaChipStatus(row.dailyUsed, row.dailyLimit)!"
-                :aria-label="t('dashboard-quota-daily-aria', { provider: row.name })"
-              >
-                {{ computeQuotaUsagePercent(row.dailyUsed, row.dailyLimit) }}%
-              </cdx-info-chip>
-              <span v-else>({{ computeQuotaUsagePercent(row.dailyUsed, row.dailyLimit) }}%)</span>
-            </template>
-          </span>
-        </template>
-        <template #item-upstream="{ row }">
-          {{ formatUpstreamQuotaLabel(row as ProviderDashboardRow) }}
-        </template>
-        <template #item-telemetry="{ row }">
-          <span class="table-cell-inline">
-            <span>
-              {{ formatCount(row.telemetry.ok) }} / {{ formatCount(row.telemetry.cacheHit) }} /
-              {{ formatCount(row.telemetry.rateLimited429) }} / {{ formatCount(row.telemetry.quotaBlocked) }}
-            </span>
-            <cdx-info-chip
-              v-if="row.telemetry.rateLimited429 > 0"
-              status="warning"
-              :title="t('dashboard-telemetry-429-title')"
-            >
-              429
-            </cdx-info-chip>
-            <cdx-info-chip
-              v-if="row.telemetry.quotaBlocked > 0"
-              status="warning"
-              :title="t('dashboard-telemetry-blocked-title')"
-            >
-              {{ t('dashboard-telemetry-blocked') }}
-            </cdx-info-chip>
-            <span v-if="row.telemetry.error5xx > 0 || row.telemetry.timeout > 0" class="text-subtle">
-              {{ t('dashboard-telemetry-5xx', { count: formatCount(row.telemetry.error5xx) }) }} &middot;
-              {{ t('dashboard-telemetry-timeouts', { count: formatCount(row.telemetry.timeout) }) }}
-            </span>
-          </span>
+        <template #item-mtime="{ row }">
+          {{ formatOfflineDbTimestamp(row.lastModifiedIso, Date.now(), row.ageSeconds) }}
         </template>
       </cdx-table>
-
-      <section v-if="snapshot?.offlineDatabases?.length" class="dashboard__section">
-        <cdx-table
-          :caption="t('dashboard-offline-caption')"
-          :columns="offlineDbColumns"
-          :data="snapshot.offlineDatabases"
-        >
-          <template #item-filename="{ row }">
-            <code>{{ row.filename }}</code>
-          </template>
-          <template #item-status="{ row }">
-            <cdx-info-chip :status="getOfflineDbChipStatus(row as OfflineDatabaseEntry)">
-              {{ row.statusLabel }}
-            </cdx-info-chip>
-          </template>
-          <template #item-size="{ row }">
-            {{ formatByteSize(row.sizeBytes) }}
-          </template>
-          <template #item-mtime="{ row }">
-            {{ formatOfflineDbTimestamp(row.lastModifiedIso, Date.now(), row.ageSeconds) }}
-          </template>
-        </cdx-table>
-      </section>
-    </div>
-  </cdx-dialog>
+    </section>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import {
   CdxButton,
-  CdxDialog,
   CdxInfoChip,
   CdxMessage,
   CdxTable,
@@ -348,18 +343,12 @@ const offlineDbColumns = computed<TableColumn[]>(() => [
 ]);
 
 const props = defineProps<{
-  open: boolean;
+  active: boolean;
 }>();
 
 const emit = defineEmits<{
-  (event: 'update:open', value: boolean): void;
   (event: 'unauthorised'): void;
 }>();
-
-const dialogOpen = computed({
-  get: () => props.open,
-  set: (value: boolean) => emit('update:open', value),
-});
 
 const isLoading = ref(false);
 const errorMessage = ref('');
@@ -490,15 +479,16 @@ async function loadDashboard(): Promise<void> {
 }
 
 watch(
-  () => props.open,
-  (isOpen) => {
-    if (isOpen) {
+  () => props.active,
+  (isActive) => {
+    if (isActive) {
       void loadDashboard();
     } else {
       activeController?.abort();
       activeController = null;
     }
-  }
+  },
+  { immediate: true }
 );
 
 onUnmounted(() => {

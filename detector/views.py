@@ -40,6 +40,7 @@ from .auth.session import (
     persist_oauth_login_context,
     pop_oauth_login_context,
     resolve_wikimedia_access,
+    resolve_wikimedia_access_with_scope,
     verify_gadget_bearer_token,
 )
 from .cache.dashboard import build_dashboard_snapshot
@@ -121,6 +122,9 @@ def _unauthenticated_user_payload() -> Dict[str, Any]:
         "isAdmin": False,
         "localGroups": [],
         "globalGroups": [],
+        "hasGlobalRight": False,
+        "homeWiki": None,
+        "authorisedWikis": [],
     }
 
 
@@ -605,6 +609,9 @@ async def get_current_user(request):
     else:
         payload = dict(session_user)
         payload["isAdmin"] = is_admin_user(session_user)
+        payload.setdefault("hasGlobalRight", False)
+        payload.setdefault("homeWiki", None)
+        payload.setdefault("authorisedWikis", [])
         include_memory = bool(session_user.get("isLoggedIn"))
 
     response = JsonResponse(attach_request_diagnostics(payload, start_time, include_memory=include_memory))
@@ -658,6 +665,9 @@ async def oauth_login(request):
         "hasAccess": True,
         "localGroups": ["sysop"],
         "globalGroups": [],
+        "hasGlobalRight": False,
+        "homeWiki": "enwiki",
+        "authorisedWikis": [{"wiki": "enwiki", "domain": "en.wikipedia.org"}],
         "rights_updated_at": time.time(),
     }
     if not await persist_authenticated_session(request, user_data, context="oauth_login_test_auth"):
@@ -755,7 +765,7 @@ async def oauth_callback(request):
             local_rights_verified = isinstance(raw_rights, list)
             local_rights = raw_rights if local_rights_verified else []
 
-            has_access, role_label, norm_local, norm_global = await resolve_wikimedia_access(
+            has_access, role_label, norm_local, norm_global, scope = await resolve_wikimedia_access_with_scope(
                 client,
                 username,
                 local_groups,
@@ -771,6 +781,9 @@ async def oauth_callback(request):
                 "hasAccess": has_access,
                 "localGroups": norm_local,
                 "globalGroups": norm_global,
+                "hasGlobalRight": scope["hasGlobalRight"],
+                "homeWiki": scope["homeWiki"],
+                "authorisedWikis": scope["authorisedWikis"],
                 "rights_updated_at": time.time(),
             }
             if not await persist_authenticated_session(request, user_session_payload):

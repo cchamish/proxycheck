@@ -7,7 +7,7 @@ export const REQUIRED_USER_RIGHTS = [
 
 export type ProviderName = string;
 export type ChipStatus = 'notice' | 'warning' | 'error' | 'success';
-export type AppTab = 'detector' | 'rb';
+export type AppTab = 'detector' | 'rb' | 'status';
 export type PtrCategory =
   | 'dynamic_residential'
   | 'hosting_or_gateway'
@@ -229,6 +229,11 @@ export interface DiagnosticPayload {
   isCached?: boolean | null;
 }
 
+export interface AuthorisedWiki {
+  wiki: string;
+  domain: string;
+}
+
 export interface UserSessionState {
   isLoggedIn: boolean;
   username: string;
@@ -237,6 +242,9 @@ export interface UserSessionState {
   isAdmin?: boolean;
   localGroups?: string[];
   globalGroups?: string[];
+  hasGlobalRight?: boolean;
+  homeWiki?: string | null;
+  authorisedWikis?: AuthorisedWiki[];
 }
 
 export interface DetectionCoordinatorState {
@@ -466,11 +474,100 @@ export function createLoggedOutUserState(): UserSessionState {
     isAdmin: false,
     localGroups: [],
     globalGroups: [],
+    hasGlobalRight: false,
+    homeWiki: null,
+    authorisedWikis: [],
   };
 }
 
 export function isAuthorisedAdminUser(user?: Partial<UserSessionState> | null): boolean {
   return Boolean(user && user.isLoggedIn && user.hasAccess && user.isAdmin === true);
+}
+
+const META_WIKI_BASE_URL = 'https://meta.wikimedia.org';
+
+export function normaliseAuthorisedWikis(raw: unknown): AuthorisedWiki[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const normalised: AuthorisedWiki[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as { wiki?: unknown; domain?: unknown };
+    const wiki = typeof record.wiki === 'string' ? record.wiki.trim().toLowerCase() : '';
+    const domain = typeof record.domain === 'string' ? record.domain.trim().toLowerCase() : '';
+    if (!wiki || !domain || seen.has(wiki)) continue;
+    seen.add(wiki);
+    normalised.push({ wiki, domain });
+  }
+  return normalised;
+}
+
+export function formatUserScopeLabel(user?: Partial<UserSessionState> | null): string {
+  const username = String(user?.username ?? '').trim();
+  if (!username) return '';
+
+  const hasGlobal = user?.hasGlobalRight === true;
+  const authorised = normaliseAuthorisedWikis(user?.authorisedWikis).map((item) => item.wiki);
+  const homeWiki = typeof user?.homeWiki === 'string' ? user.homeWiki.trim().toLowerCase() : '';
+
+  const scopes: string[] = [];
+  if (hasGlobal) {
+    scopes.push('global', ...authorised);
+  } else if (authorised.length > 0) {
+    scopes.push(...authorised);
+  } else if (homeWiki) {
+    scopes.push(homeWiki);
+  }
+
+  return scopes.length > 0 ? `${username} (${scopes.join(', ')})` : username;
+}
+
+export function shouldShowBlockWikiSelector(
+  hasGlobalRight?: boolean,
+  authorisedWikis?: readonly AuthorisedWiki[] | null
+): boolean {
+  return hasGlobalRight === true && Array.isArray(authorisedWikis) && authorisedWikis.length > 1;
+}
+
+export function resolveDefaultBlockTarget(
+  hasGlobalRight?: boolean,
+  authorisedWikis?: readonly AuthorisedWiki[] | null
+): string {
+  const wikis = normaliseAuthorisedWikis(authorisedWikis);
+  if (wikis.length > 0) return wikis[0]!.wiki;
+  if (hasGlobalRight === true) return 'global';
+  return '';
+}
+
+export function buildBlockTargetUrl(
+  target: string,
+  selectedTarget: string,
+  authorisedWikis?: readonly AuthorisedWiki[] | null
+): { url: string; isGlobal: boolean } {
+  const encoded = target
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replaceAll('%3A', ':'))
+    .join('/');
+
+  if (selectedTarget === 'global') {
+    return {
+      url: `${META_WIKI_BASE_URL}/wiki/Special:GlobalBlock/${encoded}`,
+      isGlobal: true,
+    };
+  }
+
+  const matchedWiki = normaliseAuthorisedWikis(authorisedWikis).find((item) => item.wiki === selectedTarget);
+  if (matchedWiki) {
+    return {
+      url: `https://${matchedWiki.domain}/wiki/Special:Block/${encoded}?wpHardBlock=1`,
+      isGlobal: false,
+    };
+  }
+
+  return {
+    url: `${META_WIKI_BASE_URL}/wiki/Special:Block/${encoded}?wpHardBlock=1`,
+    isGlobal: false,
+  };
 }
 
 export function readCsrfTokenFromDocumentCookie(): string {

@@ -6,10 +6,7 @@
       </div>
       <div class="app-header__actions">
         <template v-if="user.isLoggedIn">
-          <cdx-button v-if="isAdminUser" weight="quiet" @click="isDashboardOpen = true">
-            {{ t('header-status') }}
-          </cdx-button>
-          <span class="app-username">{{ user.username }}</span>
+          <span class="app-username">{{ formattedUsername }}</span>
           <cdx-button weight="quiet" @click="handleLogout">
             {{ t('header-logout') }}
           </cdx-button>
@@ -35,12 +32,6 @@
         </cdx-button>
       </div>
     </header>
-
-    <provider-dashboard-modal
-      v-if="isAdminUser"
-      v-model:open="isDashboardOpen"
-      @unauthorised="handleDashboardUnauthorised"
-    />
 
     <main class="app-main">
       <div v-if="!user.isLoggedIn" class="barrier">
@@ -91,7 +82,7 @@
       </div>
 
       <div v-else class="tool-content">
-        <section class="search-section">
+        <section v-if="activeTab !== 'status'" class="search-section">
           <form class="search-form" @submit.prevent="handleSearch">
             <cdx-text-input
               v-model="inputIp"
@@ -140,6 +131,8 @@
               :refresh-warning-message="refreshWarningMessage ?? ''"
               :last-refreshed-at="lastRefreshedAt ?? null"
               :now-timestamp-ms="nowTimestampMs"
+              :has-global-right="Boolean(user.hasGlobalRight)"
+              :authorised-wikis="user.authorisedWikis ?? []"
               @refetch="handleRefetch"
               @open-rangeblock="openRangeblockTab"
             />
@@ -153,6 +146,14 @@
               :is-loading="rbLoading"
               :error-message="rbError"
               @select-wiki="handleSelectRbWiki"
+            />
+          </cdx-tab>
+
+          <cdx-tab v-if="isAdminUser" name="status" :label="t('header-status')">
+            <provider-dashboard-view
+              v-if="activeTab === 'status'"
+              :active="activeTab === 'status'"
+              @unauthorised="handleDashboardUnauthorised"
             />
           </cdx-tab>
         </cdx-tabs>
@@ -218,7 +219,7 @@ import {
 } from '@wikimedia/codex';
 import AboutNoteModal from './components/AboutNoteModal.vue';
 import DetectorResultView from './components/DetectorResultView.vue';
-import ProviderDashboardModal from './components/ProviderDashboardModal.vue';
+import ProviderDashboardView from './components/ProviderDashboardView.vue';
 import RangeblockFinderView from './components/RangeblockFinderView.vue';
 import {
   REQUIRED_USER_RIGHTS,
@@ -227,8 +228,10 @@ import {
   createDetectionCoordinator,
   createLoggedOutUserState,
   formatDiagnosticSummary,
+  formatUserScopeLabel,
   isAuthorisedAdminUser,
   isValidIpAddress,
+  normaliseAuthorisedWikis,
   normalizeUtcCommitTimestamp,
   readCsrfTokenFromDocumentCookie,
   type AppTab,
@@ -365,11 +368,11 @@ const rbError = ref('');
 let rbAbortController: AbortController | null = null;
 let rbRequestSeq = 0;
 
-const isDashboardOpen = ref(false);
 const isAboutOpen = ref(false);
 const inputIp = ref('');
 const nowTimestampMs = ref(Date.now());
 const isAdminUser = computed(() => isAuthorisedAdminUser(user.value));
+const formattedUsername = computed(() => formatUserScopeLabel(user.value));
 
 const commitHash = typeof __COMMIT_HASH__ !== 'undefined' ? __COMMIT_HASH__ : 'dev';
 const commitTimestamp = typeof __COMMIT_TIMESTAMP__ !== 'undefined' ? __COMMIT_TIMESTAMP__ : '';
@@ -420,6 +423,9 @@ function syncBrowserUrlState(
     params.set('tab', 'rb');
     if (wiki && /^[a-z0-9_]{2,64}$/.test(wiki)) params.set('wiki', wiki);
     else params.delete('wiki');
+  } else if (tab === 'status') {
+    params.set('tab', 'status');
+    params.delete('wiki');
   } else {
     params.delete('tab');
     params.delete('wiki');
@@ -514,6 +520,10 @@ async function executeRangeblockLookup(ipToQuery: string, wikiOverride?: string 
 }
 
 watch(activeTab, (nextTab) => {
+  if (nextTab === 'status' && !isAdminUser.value) {
+    activeTab.value = 'detector';
+    return;
+  }
   const currentIp = canonicalizeIpAddress(inputIp.value) ?? detectionData.value?.ip ?? rbData.value?.ip ?? null;
   syncBrowserUrlState(currentIp, nextTab, selectedRbWiki.value);
   if (
@@ -524,6 +534,12 @@ watch(activeTab, (nextTab) => {
     !activeRangeblockData.value
   ) {
     void executeRangeblockLookup(currentIp);
+  }
+});
+
+watch(isAdminUser, (allowed) => {
+  if (!allowed && activeTab.value === 'status') {
+    activeTab.value = 'detector';
   }
 });
 
@@ -591,6 +607,9 @@ async function fetchUserStatus(): Promise<void> {
         isAdmin: typeof data?.isAdmin === 'boolean' ? data.isAdmin : undefined,
         localGroups: Array.isArray(data?.localGroups) ? data.localGroups : [],
         globalGroups: Array.isArray(data?.globalGroups) ? data.globalGroups : [],
+        hasGlobalRight: Boolean(data?.hasGlobalRight),
+        homeWiki: typeof data?.homeWiki === 'string' && data.homeWiki.trim() ? data.homeWiki.trim().toLowerCase() : null,
+        authorisedWikis: normaliseAuthorisedWikis(data?.authorisedWikis),
       };
       initialDiagnostic.value = buildDiagnosticMetrics(
         { durationSeconds: data?.durationSeconds, memoryMb: data?.memoryMb, isCached: false },
@@ -635,7 +654,6 @@ async function handleLogout(): Promise<void> {
     coordinator.cancelPending();
     cancelPendingRangeblock();
     user.value = createLoggedOutUserState();
-    isDashboardOpen.value = false;
     inputIp.value = '';
     detectionData.value = null;
     rbData.value = null;
@@ -654,7 +672,7 @@ async function handleLogout(): Promise<void> {
 }
 
 function handleDashboardUnauthorised(): void {
-  isDashboardOpen.value = false;
+  activeTab.value = 'detector';
   void fetchUserStatus();
 }
 
@@ -671,17 +689,24 @@ onMounted(async () => {
   const initialIp = (params.get('ip') || '').trim();
   const rawTab = (params.get('tab') || '').trim().toLowerCase();
   const rawWiki = (params.get('wiki') || '').trim().toLowerCase();
-  const initialTab: AppTab = rawTab === 'rb' || rawTab === 'rangeblock' ? 'rb' : 'detector';
+  const initialTab: AppTab =
+    rawTab === 'status' ? 'status' : rawTab === 'rb' || rawTab === 'rangeblock' ? 'rb' : 'detector';
   const initialWiki = /^[a-z0-9_]{2,64}$/.test(rawWiki) ? rawWiki : null;
 
-  activeTab.value = initialTab;
   selectedRbWiki.value = initialWiki;
   if (initialIp) inputIp.value = initialIp;
 
   await fetchUserStatus();
+  if (initialTab === 'status' && !isAdminUser.value) {
+    activeTab.value = 'detector';
+    syncBrowserUrlState(initialIp || null, 'detector', null);
+  } else {
+    activeTab.value = initialTab;
+  }
+
   if (initialIp && user.value.isLoggedIn && user.value.hasAccess) {
-    if (initialTab === 'rb') void executeRangeblockLookup(initialIp, initialWiki);
-    else void executeDetection(initialIp);
+    if (activeTab.value === 'rb') void executeRangeblockLookup(initialIp, initialWiki);
+    else if (activeTab.value === 'detector') void executeDetection(initialIp);
   }
 });
 

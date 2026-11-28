@@ -15,7 +15,11 @@ from detector.auth.oauth import (
     fetch_user_rights_from_meta,
     normalize_and_validate_wikimedia_domain,
 )
-from detector.auth.session import GADGET_TOKEN_SALT, get_gadget_token_ttl_seconds
+from detector.auth.session import (
+    GADGET_TOKEN_SALT,
+    get_gadget_token_ttl_seconds,
+    resolve_wikimedia_access_with_scope,
+)
 from detector.cache import redis_backend as cache_backends
 
 from .helpers import _mock_response, start_non_dnsbl_provider_stubs
@@ -162,3 +166,103 @@ class GadgetAuthSecurityTests(TestCase):
                 evaluate_wikimedia_rights({"username": "~2026-1", "global_rights": ["checkuser-temporary-account"]})[0]
             )
             self.assertFalse(evaluate_wikimedia_rights({"username": "UnprivUser", "local_groups": ["sysop"]})[0])
+
+    def test_scope_resolution_uses_local_group_rights_not_inherited_global_rights(self):
+        """Resolves per-wiki scope from siteinfo usergroups so global rights do not over-match local wikis."""
+        siteinfo_by_url = {
+            "https://zh.wikipedia.org/w/api.php": [
+                {"name": "sysop", "rights": ["block", "checkuser-temporary-account"]},
+                {"name": "extendedconfirmed", "rights": ["editextendedsemiprotected"]},
+            ],
+            "https://test.wikipedia.org/w/api.php": [
+                {"name": "sysop", "rights": ["block", "checkuser-temporary-account"]},
+            ],
+            "https://www.mediawiki.org/w/api.php": [
+                {"name": "sysop", "rights": ["block", "checkuser-temporary-account"]},
+            ],
+            "https://meta.wikimedia.org/w/api.php": [
+                {"name": "autopatrolled", "rights": ["autopatrol"]},
+                {"name": "global-renamer", "rights": ["centralauth-rename"]},
+            ],
+            "https://en.wikipedia.org/w/api.php": [
+                {"name": "extendedconfirmed", "rights": ["editextendedsemiprotected"]},
+            ],
+            "https://commons.wikimedia.org/w/api.php": [
+                {"name": "autopatrolled", "rights": ["autopatrol"]},
+                {"name": "filemover", "rights": ["movefile"]},
+            ],
+        }
+        meta_payload = {
+            "query": {
+                "globaluserinfo": {
+                    "home": "zhwiki",
+                    "groups": ["global-rollbacker"],
+                    "rights": ["checkuser-temporary-account"],
+                    "merged": [
+                        {
+                            "wiki": "commonswiki",
+                            "url": "https://commons.wikimedia.org",
+                            "groups": ["autopatrolled", "filemover"],
+                            "editcount": 6446,
+                        },
+                        {
+                            "wiki": "enwiki",
+                            "url": "https://en.wikipedia.org",
+                            "groups": ["extendedconfirmed"],
+                            "editcount": 758,
+                        },
+                        {
+                            "wiki": "mediawikiwiki",
+                            "url": "https://www.mediawiki.org",
+                            "groups": ["sysop"],
+                            "editcount": 420,
+                        },
+                        {
+                            "wiki": "metawiki",
+                            "url": "https://meta.wikimedia.org",
+                            "groups": ["autopatrolled", "global-renamer"],
+                            "editcount": 2255,
+                        },
+                        {
+                            "wiki": "testwiki",
+                            "url": "https://test.wikipedia.org",
+                            "groups": ["sysop"],
+                            "editcount": 953,
+                        },
+                        {
+                            "wiki": "zhwiki",
+                            "url": "https://zh.wikipedia.org",
+                            "groups": ["extendedconfirmed", "sysop"],
+                            "editcount": 51329,
+                        },
+                    ],
+                }
+            }
+        }
+
+        async def fake_get(url, params=None, headers=None, timeout=None):
+            if params and params.get("meta") == "globaluserinfo":
+                return _mock_response(200, meta_payload)
+            self.assertEqual(params.get("meta"), "siteinfo")
+            self.assertEqual(params.get("siprop"), "usergroups")
+            return _mock_response(200, {"query": {"usergroups": siteinfo_by_url[url]}})
+
+        mock_client = AsyncMock()
+        mock_client.get.side_effect = fake_get
+        has_access, _, _, _, scope = asyncio.run(
+            resolve_wikimedia_access_with_scope(
+                mock_client,
+                "Hamish",
+                ["autopatrolled", "global-renamer"],
+                ["checkuser-temporary-account"],
+                wiki_domain="meta.wikimedia.org",
+                local_rights_verified=True,
+            )
+        )
+        self.assertTrue(has_access)
+        self.assertTrue(scope["hasGlobalRight"])
+        self.assertEqual(scope["homeWiki"], "zhwiki")
+        self.assertEqual(
+            [item["wiki"] for item in scope["authorisedWikis"]],
+            ["zhwiki", "mediawikiwiki", "testwiki"],
+        )

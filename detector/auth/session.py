@@ -238,11 +238,11 @@ async def _resolve_wikimedia_access_internal(
 
     seen_domains: Set[str] = set()
     validated_current = normalize_and_validate_wikimedia_domain(wiki_domain)
-    if local_rights_verified and validated_current:
+    if not collect_scope and local_rights_verified and validated_current:
         seen_domains.add(validated_current)
 
     enriched = [dict(project) if isinstance(project, dict) else project for project in merged_projects]
-    candidates: List[Tuple[int, int, int, int, str]] = []
+    candidates: List[Tuple[int, int, int, int, str, List[str]]] = []
     for idx, project in enumerate(enriched):
         if not isinstance(project, dict):
             continue
@@ -254,7 +254,7 @@ async def _resolve_wikimedia_access_internal(
         domain = extract_wikimedia_domain_from_project(project)
         if not domain:
             continue
-        if domain == validated_current and local_rights_verified:
+        if not collect_scope and domain == validated_current and local_rights_verified:
             enriched[idx]["rights"] = list(local_rights or [])
             continue
         if domain in seen_domains:
@@ -272,7 +272,7 @@ async def _resolve_wikimedia_access_internal(
                 edit_count = 0
         is_home_rank = 0 if (home_wiki and wiki_name == home_wiki) else 1
         is_sysop_rank = 0 if "sysop" in normalised_groups else 1
-        candidates.append((is_home_rank, is_sysop_rank, -edit_count, idx, domain))
+        candidates.append((is_home_rank, is_sysop_rank, -edit_count, idx, domain, sorted(normalised_groups)))
 
     if candidates:
         candidates.sort()
@@ -280,11 +280,11 @@ async def _resolve_wikimedia_access_internal(
         for start in range(0, len(candidates), _MERGED_PROJECT_RIGHTS_BATCH_SIZE):
             batch = candidates[start : start + _MERGED_PROJECT_RIGHTS_BATCH_SIZE]
             results = await asyncio.gather(
-                *(oauth.fetch_project_user_rights(client, username, domain) for _, _, _, _, domain in batch),
+                *(oauth.fetch_project_local_rights(client, domain, groups) for _, _, _, _, domain, groups in batch),
                 return_exceptions=True,
             )
             found_required = False
-            for (_, _, _, idx, _domain), result in zip(batch, results, strict=True):
+            for (_, _, _, idx, _domain, _groups), result in zip(batch, results, strict=True):
                 rights = result if isinstance(result, list) else []
                 enriched[idx]["rights"] = rights
                 normalised = {str(right).strip().lower() for right in rights if right}

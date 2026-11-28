@@ -408,53 +408,58 @@ async def fetch_user_rights_from_meta(
     }
 
 
-async def fetch_project_user_rights(
+async def fetch_project_local_rights(
     client: httpx.AsyncClient,
-    username: str,
     wiki_domain: str,
+    local_groups: List[str],
 ) -> List[str]:
     """
-    Fetches effective local user rights on a specific Wikimedia project via `list=users&usprop=rights`.
+    Resolves local-only user rights on a Wikimedia project by intersecting the user's explicit
+    local groups with `meta=siteinfo&siprop=usergroups`, avoiding inherited global group rights.
     Degrades to an empty list on failure so other merged wikis can still be evaluated.
     """
     validated_domain = normalize_and_validate_wikimedia_domain(wiki_domain)
-    if not validated_domain:
+    normalised_groups = set(_normalise_str_list(local_groups, lowercase=True))
+    if not validated_domain or not normalised_groups:
         return []
 
     api_url = f"https://{validated_domain}/w/api.php"
     params = {
         "action": "query",
-        "list": "users",
-        "ususers": username,
-        "usprop": "rights",
+        "meta": "siteinfo",
+        "siprop": "usergroups",
         "format": "json",
     }
     try:
         resp = await _get_mediawiki_response(client, api_url, params)
     except (httpx.HTTPError, TimeoutError, OSError) as exc:
-        logger.warning("Error querying %s for user rights: %s", validated_domain, type(exc).__name__)
+        logger.warning("Error querying %s for local group rights: %s", validated_domain, type(exc).__name__)
         return []
 
     if resp.status_code != 200:
-        logger.warning("%s returned HTTP %s for user rights query", validated_domain, resp.status_code)
+        logger.warning("%s returned HTTP %s for local group rights query", validated_domain, resp.status_code)
         return []
 
     try:
         data = resp.json()
     except ValueError:
-        logger.warning("%s returned invalid JSON for user rights query", validated_domain)
+        logger.warning("%s returned invalid JSON for local group rights query", validated_domain)
         return []
 
     if not isinstance(data, dict) or "error" in data:
         return []
 
     query_obj = data.get("query")
-    users = query_obj.get("users") if isinstance(query_obj, dict) else None
-    if not isinstance(users, list) or not users:
+    usergroups = query_obj.get("usergroups") if isinstance(query_obj, dict) else None
+    if not isinstance(usergroups, list):
         return []
 
-    first_user = users[0]
-    if not isinstance(first_user, dict) or "missing" in first_user or "invalid" in first_user:
-        return []
+    resolved_rights: Set[str] = set()
+    for group in usergroups:
+        if not isinstance(group, dict):
+            continue
+        group_name = str(group.get("name") or "").strip().lower()
+        if group_name in normalised_groups:
+            resolved_rights.update(_normalise_str_list(group.get("rights"), lowercase=True))
 
-    return _normalise_str_list(first_user.get("rights"), lowercase=True)
+    return sorted(resolved_rights)

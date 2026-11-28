@@ -36,6 +36,7 @@ SECTION_TITLES: Dict[int, str] = {
     7: "Provider quota guards",
     8: "Cache, cooldown and DNS tuning",
     9: "Offline database paths and staleness",
+    10: "Sources",
 }
 
 KIND_SECRET = "secret"  # noqa: S105
@@ -154,9 +155,7 @@ def _build_catalog() -> Tuple[RuntimeSettingSpec, ...]:
         RuntimeSettingSpec("HOSTING_ORG_KEYWORDS", 9, KIND_CSV, "Extra hosting organisation keywords", ()),
     ]
     for meta in PROVIDER_REGISTRY:
-        specs.append(
-            RuntimeSettingSpec(meta.enabled_setting, 9 if meta.is_offline else 4, KIND_BOOL, f"Use {meta.label}", True)
-        )
+        specs.append(RuntimeSettingSpec(meta.enabled_setting, 10, KIND_BOOL, f"Use {meta.label}", True))
     return tuple(specs)
 
 

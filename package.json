@@ -15,17 +15,17 @@
     "test": "tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
-    "@wikimedia/codex": "^2.7.0",
-    "@wikimedia/codex-design-tokens": "^2.7.0",
-    "vue": "^3.5.45"
+    "@wikimedia/codex": "^2.8.0",
+    "@wikimedia/codex-design-tokens": "^2.8.0",
+    "vue": "^3.5.46"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^6.0.11",
-    "oxlint": "^1.93.0",
+    "oxlint": "^1.95.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "vue-tsc": "^3.3.14"
   },
   "allowScripts": {

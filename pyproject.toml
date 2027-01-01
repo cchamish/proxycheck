@@ -3,18 +3,18 @@ name = "proxycheck"
 version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
-    "asgiref==3.13.0",
+    "asgiref==3.14.0",
     "cryptography>=44",
     "django>=5.2,<6.0",
     "dnspython==2.9.2",
     "gunicorn>=27.0.1",
-    "httpx==0.28.1",
-    "maxminddb==3.2.0",
+    "httpx==0.29.0",
+    "maxminddb==3.3.0",
     "PyMySQL>=1.1.1",
-    "python-dotenv==1.2.4",
-    "redis==8.1.0",
+    "python-dotenv==1.2.5",
+    "redis==8.2.1",
     "tzdata>=2026.6",
-    "uvicorn==0.54.0",
+    "uvicorn==0.58.0",
     "uvicorn-worker>=0.4.0",
     "whitenoise>=6.12.0",
 ]

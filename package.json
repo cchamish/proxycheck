@@ -15,18 +15,18 @@
     "test": "tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
-    "@wikimedia/codex": "^2.7.0",
-    "@wikimedia/codex-design-tokens": "^2.7.0",
-    "vue": "^3.5.45"
+    "@wikimedia/codex": "^2.9.0",
+    "@wikimedia/codex-design-tokens": "^2.9.0",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@vitejs/plugin-vue": "^6.0.11",
-    "oxlint": "^1.93.0",
-    "tsx": "^4.23.15",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "oxlint": "^1.100.0",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8",
-    "vue-tsc": "^3.3.14"
+    "vite": "^8.4.6",
+    "vue-tsc": "^3.4.5"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
